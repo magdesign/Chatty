@@ -128,4 +128,4 @@ gsettings set sm.puri.Chatty experimental-features true
 
 [ModemManager]: https://modemmanager.org/
 [mmsd-tng]: https://gitlab.com/kop316/mmsd
-[libcmatrix]: https://source.puri.sm/Librem5/libcmatrix
+[libcmatrix]: https://gitlab.gnome.org/guidog/libcmatrix
