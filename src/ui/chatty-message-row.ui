@@ -162,6 +162,15 @@
             <property name="action-name">win.copy-text</property>
           </object>
         </child>
+        <child>
+          <object class="GtkModelButton" id="delete_button">
+            <property name="active">0</property>
+            <property name="can-focus">0</property>
+            <property name="receives-default">0</property>
+            <property name="text" translatable="yes">Delete Message</property>
+            <property name="action-name">win.delete-message</property>
+          </object>
+        </child>
       </object>
     </property>
   </object>

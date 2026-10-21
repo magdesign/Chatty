@@ -250,6 +250,76 @@ chat_page_edge_overshot_cb (ChattyChatPage  *self,
     chatty_chat_load_past_messages (self->chat, -1);
 }
 
+static void
+chat_page_delete_done_cb (GObject      *object,
+                          GAsyncResult *result,
+                          gpointer      user_data)
+{
+  g_autoptr(ChattyChatPage) self = user_data;
+  g_autoptr(GError) error = NULL;
+
+  g_assert (CHATTY_IS_CHAT_PAGE (self));
+
+  if (!chatty_chat_delete_message_finish (CHATTY_CHAT (object), result, &error)) {
+    AdwDialog *dialog;
+
+    g_warning ("Failed to delete message: %s", error->message);
+    dialog = adw_alert_dialog_new (_("Failed to Delete Message"), NULL);
+    adw_alert_dialog_set_body (ADW_ALERT_DIALOG (dialog), error->message);
+    adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
+    adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
+    adw_dialog_present (dialog, GTK_WIDGET (self));
+  }
+}
+
+/* Connected swapped so @self is the first argument */
+static void
+chat_page_delete_response_cb (ChattyChatPage *self,
+                              const char     *response,
+                              AdwAlertDialog *dialog)
+{
+  ChattyMessage *message = g_object_get_data (G_OBJECT (dialog), "message");
+
+  g_assert (CHATTY_IS_CHAT_PAGE (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  if (g_strcmp0 (response, "delete") != 0 || !self->chat)
+    return;
+
+  chatty_chat_delete_message_async (self->chat, message,
+                                    chat_page_delete_done_cb,
+                                    g_object_ref (self));
+}
+
+static void
+chat_page_delete_requested_cb (ChattyChatPage *self,
+                               ChattyMessage  *message)
+{
+  AdwDialog *dialog;
+
+  g_assert (CHATTY_IS_CHAT_PAGE (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  dialog = adw_alert_dialog_new (_("Delete Message?"),
+                                 _("The message will be deleted for everyone in this chat. "
+                                   "This can't be undone."));
+  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
+                                  "cancel", _("_Cancel"),
+                                  "delete", _("_Delete"),
+                                  NULL);
+  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "delete",
+                                            ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "cancel");
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
+
+  g_object_set_data_full (G_OBJECT (dialog), "message",
+                          g_object_ref (message), g_object_unref);
+  g_signal_connect_object (dialog, "response",
+                           G_CALLBACK (chat_page_delete_response_cb),
+                           self, G_CONNECT_SWAPPED);
+  adw_dialog_present (dialog, GTK_WIDGET (self));
+}
+
 static GtkWidget *
 chat_page_message_row_new (ChattyMessage  *message,
                            ChattyChatPage *self)
@@ -264,6 +334,9 @@ chat_page_message_row_new (ChattyMessage  *message,
   row = chatty_message_row_new (message, protocol, chatty_chat_is_im (self->chat));
   chatty_message_row_set_alias (CHATTY_MESSAGE_ROW (row),
                                 chatty_message_get_user_alias (message));
+  g_signal_connect_object (row, "delete-requested",
+                           G_CALLBACK (chat_page_delete_requested_cb),
+                           self, G_CONNECT_SWAPPED);
 
   return GTK_WIDGET (row);
 }

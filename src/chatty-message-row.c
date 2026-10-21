@@ -44,6 +44,7 @@ struct _ChattyMessageRow
   GtkWidget  *content;
 
   GtkWidget  *popover;
+  GtkWidget  *delete_button;
 
   GBinding   *name_binding;
 
@@ -56,6 +57,13 @@ struct _ChattyMessageRow
 };
 
 G_DEFINE_TYPE (ChattyMessageRow, chatty_message_row, GTK_TYPE_LIST_BOX_ROW)
+
+enum {
+  DELETE_REQUESTED,
+  N_SIGNALS
+};
+
+static guint signals[N_SIGNALS];
 
 
 static char *
@@ -284,6 +292,43 @@ chatty_message_row_copy_message_text (GtkWidget  *widget,
 }
 
 static void
+chatty_message_row_delete_message (GtkWidget  *widget,
+                                   const char *action_name,
+                                   GVariant   *param)
+{
+  ChattyMessageRow *self = CHATTY_MESSAGE_ROW (widget);
+
+  g_assert (CHATTY_IS_MESSAGE_ROW (self));
+
+  g_signal_emit (self, signals[DELETE_REQUESTED], 0, self->message);
+}
+
+/* Only own, sent, Matrix messages that aren't deleted yet can be deleted */
+static gboolean
+message_row_can_delete (ChattyMessageRow *self)
+{
+  CmEvent *event;
+
+  g_assert (CHATTY_IS_MESSAGE_ROW (self));
+
+  event = chatty_message_get_cm_event (self->message);
+
+  return event &&
+    cm_event_get_id (event) &&
+    !chatty_message_is_redacted (self->message) &&
+    chatty_message_get_msg_direction (self->message) == CHATTY_DIRECTION_OUT;
+}
+
+static void
+message_row_update_delete (ChattyMessageRow *self)
+{
+  gboolean can_delete = message_row_can_delete (self);
+
+  gtk_widget_set_visible (self->delete_button, can_delete);
+  gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.delete-message", can_delete);
+}
+
+static void
 long_pressed (GtkGestureLongPress *gesture,
               gdouble              x,
               gdouble              y,
@@ -345,6 +390,8 @@ message_row_update_message (ChattyMessageRow *self)
   if (chatty_message_is_redacted (self->message))
     message_row_show_redacted (self);
 
+  message_row_update_delete (self);
+
   chatty_message_row_update_footer (self);
 
   /* Don't show author label for outgoing SMS/MMS */
@@ -390,6 +437,21 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
 
   object_class->dispose = chatty_message_row_dispose;
 
+  /**
+   * ChattyMessageRow::delete-requested:
+   * @self: A #ChattyMessageRow
+   * @message: The #ChattyMessage the user wants to delete
+   *
+   * Emitted when the user asks to delete the message of the row.
+   */
+  signals[DELETE_REQUESTED] =
+    g_signal_new ("delete-requested",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0, NULL, NULL, NULL,
+                  G_TYPE_NONE, 1,
+                  CHATTY_TYPE_MESSAGE);
+
   gtk_widget_class_set_template_from_resource (widget_class,
                                                "/sm/puri/Chatty/"
                                                "ui/chatty-message-row.ui");
@@ -397,6 +459,7 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, avatar_image);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, author_label);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, popover);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, delete_button);
 
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, message_content);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, files_box);
@@ -406,6 +469,7 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, footer_label);
 
   gtk_widget_class_install_action (widget_class, "win.copy-text", NULL, chatty_message_row_copy_message_text);
+  gtk_widget_class_install_action (widget_class, "win.delete-message", NULL, chatty_message_row_delete_message);
 }
 
 static void

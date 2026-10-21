@@ -15,6 +15,8 @@
 #undef G_DISABLE_CAST_CHECKS
 #undef G_LOG_DOMAIN
 
+#include <json-glib/json-glib.h>
+#include "chatty-chat.h"
 #include "chatty-message-row.c"
 
 static void
@@ -119,6 +121,82 @@ test_message_text_markup (void)
   }
 }
 
+/* Private libcmatrix API to be able to create events */
+CmEvent *cm_event_new_from_json (JsonObject *root,
+                                 JsonObject *encrypted);
+void     cm_event_set_state     (CmEvent      *self,
+                                 CmEventState  state);
+void     cm_event_set_redacted  (CmEvent      *self);
+
+static ChattyMessage *
+new_sent_message (const char *event_id)
+{
+  g_autoptr(JsonObject) root = json_object_new ();
+  g_autoptr(JsonObject) content = json_object_new ();
+  g_autoptr(ChattyChat) user = chatty_chat_new ("user", "chat", FALSE);
+  g_autoptr(CmEvent) event = NULL;
+
+  json_object_set_string_member (root, "type", "m.room.message");
+  if (event_id)
+    json_object_set_string_member (root, "event_id", event_id);
+  json_object_set_string_member (root, "sender", "@alice:example.org");
+  json_object_set_string_member (content, "msgtype", "m.text");
+  json_object_set_string_member (content, "body", "hello");
+  json_object_set_object_member (root, "content", g_steal_pointer (&content));
+
+  event = cm_event_new_from_json (root, NULL);
+  cm_event_set_state (event, CM_EVENT_STATE_SENT);
+
+  return chatty_message_new_from_event (CHATTY_ITEM (user), event);
+}
+
+static void
+delete_requested_cb (ChattyMessageRow *row,
+                     ChattyMessage    *message,
+                     gpointer          user_data)
+{
+  ChattyMessage **out = user_data;
+
+  g_assert_nonnull (message);
+  *out = g_object_ref (message);
+}
+
+static void
+test_message_row_delete (void)
+{
+  g_autoptr(ChattyMessage) sent = new_sent_message ("$sent");
+  g_autoptr(ChattyMessage) no_id = new_sent_message (NULL);
+  g_autoptr(ChattyMessage) plain = NULL;
+  g_autoptr(ChattyMessage) requested = NULL;
+  GtkWidget *row, *no_id_row, *plain_row;
+
+  /* Own messages with an event id can be deleted */
+  row = g_object_ref_sink (chatty_message_row_new (sent, CHATTY_PROTOCOL_MATRIX, FALSE));
+  g_assert_true (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->delete_button));
+  g_signal_connect (row, "delete-requested", G_CALLBACK (delete_requested_cb), &requested);
+  gtk_widget_activate_action (row, "win.delete-message", NULL);
+  g_assert_true (requested == sent);
+
+  /* but not twice */
+  cm_event_set_redacted (chatty_message_get_cm_event (sent));
+  g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->delete_button));
+  g_clear_object (&requested);
+  gtk_widget_activate_action (row, "win.delete-message", NULL);
+  g_assert_null (requested);
+  g_object_unref (row);
+
+  /* Not yet sent messages and messages without matrix event can't */
+  no_id_row = g_object_ref_sink (chatty_message_row_new (no_id, CHATTY_PROTOCOL_MATRIX, FALSE));
+  g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (no_id_row)->delete_button));
+  g_object_unref (no_id_row);
+
+  plain = chatty_message_new (NULL, "sms", "uid", 0, CHATTY_MESSAGE_TEXT,
+                              CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
+  plain_row = g_object_ref_sink (chatty_message_row_new (plain, CHATTY_PROTOCOL_MMS_SMS, FALSE));
+  g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (plain_row)->delete_button));
+  g_object_unref (plain_row);
+}
+
 static void
 test_message_row_redacted (void)
 {
@@ -162,6 +240,7 @@ main (int   argc,
 
   g_test_add_func ("/message-text/markup", test_message_text_markup);
   g_test_add_func ("/message-row/redacted", test_message_row_redacted);
+  g_test_add_func ("/message-row/delete", test_message_row_delete);
 
   return g_test_run ();
 }
