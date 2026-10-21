@@ -21,6 +21,7 @@ if purple_dep.found()
 endif
 
 test_items = [
+  'chat',
   'clock',
   'history',
   'settings',

@@ -212,6 +212,33 @@ chatty_chat_real_send_message_finish (ChattyChat    *self,
 }
 
 static void
+chatty_chat_real_delete_message_async (ChattyChat          *self,
+                                       ChattyMessage       *message,
+                                       GAsyncReadyCallback  callback,
+                                       gpointer             user_data)
+{
+  g_assert (CHATTY_IS_CHAT (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  g_task_report_new_error (self, callback, user_data,
+                           chatty_chat_real_delete_message_async,
+                           G_IO_ERROR,
+                           G_IO_ERROR_NOT_SUPPORTED,
+                           "Deleting messages not supported");
+}
+
+static gboolean
+chatty_chat_real_delete_message_finish (ChattyChat    *self,
+                                        GAsyncResult  *result,
+                                        GError       **error)
+{
+  g_assert (CHATTY_IS_CHAT (self));
+  g_assert (G_IS_TASK (result));
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
+static void
 chatty_chat_real_get_files_async (ChattyChat          *self,
                                   ChattyMessage       *message,
                                   GAsyncReadyCallback  callback,
@@ -552,6 +579,8 @@ chatty_chat_class_init (ChattyChatClass *klass)
   klass->set_unread_count = chatty_chat_real_set_unread_count;
   klass->send_message_async = chatty_chat_real_send_message_async;
   klass->send_message_finish = chatty_chat_real_send_message_finish;
+  klass->delete_message_async = chatty_chat_real_delete_message_async;
+  klass->delete_message_finish = chatty_chat_real_delete_message_finish;
   klass->get_files_async = chatty_chat_real_get_files_async;
   klass->get_files_finish = chatty_chat_real_get_files_finish;
   klass->get_encryption = chatty_chat_real_get_encryption;
@@ -901,6 +930,39 @@ chatty_chat_send_message_async (ChattyChat          *self,
   g_return_if_fail (CHATTY_IS_MESSAGE (message));
 
   CHATTY_CHAT_GET_CLASS (self)->send_message_async (self, message, callback, user_data);
+}
+
+/**
+ * chatty_chat_delete_message_async:
+ * @self: A #ChattyChat
+ * @message: The #ChattyMessage to delete
+ * @callback: The callback to call when done
+ * @user_data: Data for @callback
+ *
+ * Delete @message for everyone in the chat if the protocol
+ * supports it, otherwise it fails with %G_IO_ERROR_NOT_SUPPORTED.
+ */
+void
+chatty_chat_delete_message_async (ChattyChat          *self,
+                                  ChattyMessage       *message,
+                                  GAsyncReadyCallback  callback,
+                                  gpointer             user_data)
+{
+  g_return_if_fail (CHATTY_IS_CHAT (self));
+  g_return_if_fail (CHATTY_IS_MESSAGE (message));
+
+  CHATTY_CHAT_GET_CLASS (self)->delete_message_async (self, message, callback, user_data);
+}
+
+gboolean
+chatty_chat_delete_message_finish (ChattyChat    *self,
+                                   GAsyncResult  *result,
+                                   GError       **error)
+{
+  g_return_val_if_fail (CHATTY_IS_CHAT (self), FALSE);
+  g_return_val_if_fail (G_IS_ASYNC_RESULT (result), FALSE);
+
+  return CHATTY_CHAT_GET_CLASS (self)->delete_message_finish (self, result, error);
 }
 
 gboolean

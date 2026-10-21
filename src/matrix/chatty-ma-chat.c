@@ -584,6 +584,65 @@ ma_chat_download_cb (GObject      *object,
 }
 
 static void
+ma_chat_delete_message_cb (GObject      *object,
+                           GAsyncResult *result,
+                           gpointer      user_data)
+{
+  ChattyMaChat *self;
+  g_autoptr(GTask) task = user_data;
+  g_autoptr(GError) error = NULL;
+  g_autofree char *redaction_id = NULL;
+
+  self = g_task_get_source_object (task);
+  redaction_id = cm_room_redact_event_finish (self->cm_room, result, &error);
+
+  if (error)
+    g_task_return_error (task, g_steal_pointer (&error));
+  else
+    g_task_return_boolean (task, TRUE);
+}
+
+static void
+chatty_ma_chat_delete_message_async (ChattyChat          *chat,
+                                     ChattyMessage       *message,
+                                     GAsyncReadyCallback  callback,
+                                     gpointer             user_data)
+{
+  ChattyMaChat *self = (ChattyMaChat *)chat;
+  g_autoptr(GTask) task = NULL;
+  CmEvent *event;
+
+  g_assert (CHATTY_IS_MA_CHAT (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_ma_chat_delete_message_async);
+
+  event = chatty_message_get_cm_event (message);
+  if (!event) {
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                             "Message has no matrix event");
+    return;
+  }
+
+  cm_room_redact_event_async (self->cm_room, event, NULL, NULL,
+                              ma_chat_delete_message_cb,
+                              g_steal_pointer (&task));
+}
+
+static gboolean
+chatty_ma_chat_delete_message_finish (ChattyChat    *self,
+                                      GAsyncResult  *result,
+                                      GError       **error)
+{
+  g_assert (CHATTY_IS_CHAT (self));
+  g_assert (G_IS_TASK (result));
+  g_assert (g_task_get_source_tag (G_TASK (result)) == chatty_ma_chat_delete_message_async);
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
+static void
 chatty_ma_chat_get_files_async (ChattyChat          *chat,
                                 ChattyMessage       *message,
                                 GAsyncReadyCallback  callback,
@@ -825,6 +884,8 @@ chatty_ma_chat_class_init (ChattyMaChatClass *klass)
   chat_class->set_unread_count = chatty_ma_chat_set_unread_count;
   chat_class->send_message_async = chatty_ma_chat_send_message_async;
   chat_class->send_message_finish = chatty_ma_chat_send_message_finish;
+  chat_class->delete_message_async = chatty_ma_chat_delete_message_async;
+  chat_class->delete_message_finish = chatty_ma_chat_delete_message_finish;
   chat_class->get_files_async = chatty_ma_chat_get_files_async;
   chat_class->get_files_finish = chatty_ma_chat_get_files_finish;
   chat_class->get_buddy_typing = chatty_ma_chat_get_buddy_typing;
