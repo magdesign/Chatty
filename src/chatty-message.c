@@ -48,6 +48,7 @@ struct _ChattyMessage
   time_t           time;
 
   guint            encrypted : 1;
+  guint            redacted : 1;
   /* Set if files are created with file path string */
   guint            files_are_path : 1;
   guint            sms_id;
@@ -132,6 +133,31 @@ chatty_message_new (ChattyItem         *user,
   self->type = type;
 
   return self;
+}
+
+static void
+message_apply_redaction (ChattyMessage *self)
+{
+  g_assert (CHATTY_IS_MESSAGE (self));
+
+  if (self->redacted)
+    return;
+
+  self->redacted = TRUE;
+  g_clear_pointer (&self->message, g_free);
+  g_clear_pointer (&self->subject, g_free);
+  g_list_free_full (g_steal_pointer (&self->files), (GDestroyNotify)g_object_unref);
+
+  g_signal_emit (self, signals[UPDATED], 0);
+}
+
+static void
+message_event_updated_cb (ChattyMessage *self)
+{
+  g_assert (CHATTY_IS_MESSAGE (self));
+
+  if (self->cm_event && cm_event_is_redacted (self->cm_event))
+    message_apply_redaction (self);
 }
 
 ChattyMessage *
@@ -241,14 +267,55 @@ chatty_message_new_from_event (ChattyItem *user,
   self->cm_event = g_object_ref (event);
   self->user = g_object_ref (user);
 
-  if (type == CHATTY_MESSAGE_IMAGE ||
-      type == CHATTY_MESSAGE_FILE ||
-      type == CHATTY_MESSAGE_AUDIO ||
-      type == CHATTY_MESSAGE_VIDEO) {
+  /* Content of redacted events must not be shown */
+  if (cm_event_is_redacted (event))
+    message_apply_redaction (self);
+  else
+    g_signal_connect_object (event, "updated",
+                             G_CALLBACK (message_event_updated_cb),
+                             self, G_CONNECT_SWAPPED);
+
+  if (!self->redacted &&
+      (type == CHATTY_MESSAGE_IMAGE ||
+       type == CHATTY_MESSAGE_FILE ||
+       type == CHATTY_MESSAGE_AUDIO ||
+       type == CHATTY_MESSAGE_VIDEO)) {
     self->files = g_list_append (self->files, chatty_file_new_for_cm_event (self->cm_event));
   }
 
   return self;
+}
+
+/**
+ * chatty_message_is_redacted:
+ * @self: A #ChattyMessage
+ *
+ * Whether the message was deleted (redacted). The content
+ * of such messages is dropped.
+ *
+ * Returns: %TRUE if the message was redacted, %FALSE otherwise
+ */
+gboolean
+chatty_message_is_redacted (ChattyMessage *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MESSAGE (self), FALSE);
+
+  return self->redacted;
+}
+
+/**
+ * chatty_message_set_redacted:
+ * @self: A #ChattyMessage
+ *
+ * Mark the message as deleted and drop its content.
+ * Emits #ChattyMessage::updated.
+ */
+void
+chatty_message_set_redacted (ChattyMessage *self)
+{
+  g_return_if_fail (CHATTY_IS_MESSAGE (self));
+
+  message_apply_redaction (self);
 }
 
 CmEvent *

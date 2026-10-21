@@ -33,6 +33,8 @@ ChattyMessage      *chatty_message_new             (ChattyItem         *user,
 ChattyMessage      *chatty_message_new_from_event  (ChattyItem         *user,
                                                     CmEvent            *event);
 CmEvent            *chatty_message_get_cm_event    (ChattyMessage      *self);
+gboolean            chatty_message_is_redacted     (ChattyMessage      *self);
+void                chatty_message_set_redacted    (ChattyMessage      *self);
 
 const char         *chatty_message_get_subject     (ChattyMessage      *self);
 void                chatty_message_set_subject     (ChattyMessage      *self,

@@ -119,6 +119,41 @@ test_message_text_markup (void)
   }
 }
 
+static void
+test_message_row_redacted (void)
+{
+  g_autoptr(ChattyMessage) message = NULL;
+  g_autoptr(ChattyMessage) redacted = NULL;
+  GtkWidget *row, *redacted_row;
+
+  message = chatty_message_new (NULL, "secret", "$id", 0, CHATTY_MESSAGE_TEXT,
+                                CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
+  row = g_object_ref_sink (chatty_message_row_new (message, CHATTY_PROTOCOL_MATRIX, FALSE));
+  g_assert_false (chatty_message_is_redacted (message));
+  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (CHATTY_MESSAGE_ROW (row)->message_body)),
+                   ==, "secret");
+
+  /* Gets redacted while being shown */
+  chatty_message_set_redacted (message);
+  g_assert_true (chatty_message_is_redacted (message));
+  g_assert_cmpstr (chatty_message_get_text (message), ==, "");
+  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (CHATTY_MESSAGE_ROW (row)->message_body)),
+                   ==, "Message deleted");
+  g_assert_true (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->message_body));
+  g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->files_box));
+  g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->message_title));
+  g_object_unref (row);
+
+  /* Already redacted when the row is created */
+  redacted = chatty_message_new (NULL, "", "$id2", 0, CHATTY_MESSAGE_UNKNOWN,
+                                 CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
+  chatty_message_set_redacted (redacted);
+  redacted_row = g_object_ref_sink (chatty_message_row_new (redacted, CHATTY_PROTOCOL_MATRIX, FALSE));
+  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (CHATTY_MESSAGE_ROW (redacted_row)->message_body)),
+                   ==, "Message deleted");
+  g_object_unref (redacted_row);
+}
+
 int
 main (int   argc,
       char *argv[])
@@ -126,6 +161,7 @@ main (int   argc,
   gtk_test_init (&argc, &argv, NULL);
 
   g_test_add_func ("/message-text/markup", test_message_text_markup);
+  g_test_add_func ("/message-row/redacted", test_message_row_redacted);
 
   return g_test_run ();
 }

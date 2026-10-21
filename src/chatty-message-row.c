@@ -289,6 +289,9 @@ long_pressed (GtkGestureLongPress *gesture,
               gdouble              y,
               ChattyMessageRow    *self)
 {
+  if (chatty_message_is_redacted (self->message))
+    return;
+
   if (!gtk_widget_get_parent (self->popover))
     gtk_widget_set_parent (self->popover, self->message_content);
 
@@ -302,7 +305,7 @@ row_clicked_cb (GtkGestureLongPress *gesture,
                 gdouble              y,
                 ChattyMessageRow    *self)
 {
-  if (n_press != 1)
+  if (n_press != 1 || chatty_message_is_redacted (self->message))
     return;
 
   if (!gtk_widget_get_parent (self->popover))
@@ -311,11 +314,36 @@ row_clicked_cb (GtkGestureLongPress *gesture,
   gtk_popover_popup (GTK_POPOVER (self->popover));
 }
 
+/* Replace the content of a deleted message with a placeholder */
+static void
+message_row_show_redacted (ChattyMessageRow *self)
+{
+  PangoAttrList *list;
+
+  g_assert (CHATTY_IS_MESSAGE_ROW (self));
+
+  gtk_widget_set_visible (self->files_box, FALSE);
+  gtk_widget_set_visible (self->content_separator, FALSE);
+  gtk_widget_set_visible (self->message_title, FALSE);
+
+  list = pango_attr_list_new ();
+  pango_attr_list_insert (list, pango_attr_style_new (PANGO_STYLE_ITALIC));
+  gtk_label_set_attributes (GTK_LABEL (self->message_body), list);
+  pango_attr_list_unref (list);
+
+  gtk_label_set_text (GTK_LABEL (self->message_body), _("Message deleted"));
+  gtk_widget_set_visible (self->message_body, TRUE);
+  gtk_widget_add_css_class (self->message_body, "dim-label");
+}
+
 static void
 message_row_update_message (ChattyMessageRow *self)
 {
   g_assert (CHATTY_IS_MESSAGE_ROW (self));
   g_assert (self->message);
+
+  if (chatty_message_is_redacted (self->message))
+    message_row_show_redacted (self);
 
   chatty_message_row_update_footer (self);
 
