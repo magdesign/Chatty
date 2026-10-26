@@ -1,5 +1,5 @@
 [wrap-git]
 directory=libcmatrix
 url=https://gitlab.gnome.org/guidog/libcmatrix.git
-revision=v0.0.4
+revision=02efc9e304161019eeb197e43b4fb8ab6a11b196
 depth=1
