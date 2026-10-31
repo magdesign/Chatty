@@ -1,786 +1,2042 @@
 # Polish translations for purism-chatty package.
 # Copyright (C) 2019 THE purism-chatty'S COPYRIGHT HOLDER
 # This file is distributed under the same license as the purism-chatty package.
-# Automatically generated, 2019.
+# nicole mikołajczyk <git@mkljczk.pl>, 2026.
 #
 msgid ""
 msgstr ""
 "Project-Id-Version: purism-chatty\n"
-"Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2020-01-13 12:59+0100\n"
-"PO-Revision-Date: 2019-10-11 16:48+0200\n"
-"Last-Translator: Automatically generated\n"
-"Language-Team: none\n"
+"Report-Msgid-Bugs-To: https://gitlab.gnome.org/World/Chatty/issues\n"
+"POT-Creation-Date: 2026-10-20 13:04+0000\n"
+"PO-Revision-Date: 2026-10-31 10:08+0100\n"
+"Last-Translator: nicole mikołajczyk <git@mkljczk.pl>\n"
+"Language-Team: Polish <https://l10n.gnome.org/teams/pl/>\n"
 "Language: pl\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 "
 "|| n%100>=20) ? 1 : 2);\n"
+"X-Generator: Gtranslator 51.0\n"
 
-#: data/sm.puri.Chatty.appdata.xml.in:6 data/sm.puri.Chatty.desktop.in:3
-#: src/chatty-dialogs.c:844 src/ui/chatty-window.ui:210
+#: data/sm.puri.Chatty.desktop.in.in:2 data/sm.puri.Chatty.metainfo.xml.in.in:6
+#: src/chatty-application.c:155 src/chatty-application.c:413
+#: src/chatty-side-bar.c:385 src/ui/chatty-main-view.ui:4
+#: src/ui/chatty-side-bar.ui:4 src/ui/chatty-side-bar.ui:12
+#: src/ui/chatty-window.ui:4
 msgid "Chats"
-msgstr ""
+msgstr "Rozmowy"
 
-#: data/sm.puri.Chatty.appdata.xml.in:7
-msgid "A messaging application"
-msgstr ""
+#: data/sm.puri.Chatty.desktop.in.in:5
+msgid "SMS/MMS, Matrix and XMPP chat application"
+msgstr "Aplikacja do rozmów przez SMS/MMS, Matrix i XMPP"
 
-#: data/sm.puri.Chatty.appdata.xml.in:9
-msgid "Chats is a messaging application supporting XMPP and SMS."
-msgstr ""
-
-#: data/sm.puri.Chatty.appdata.xml.in:16
-msgid "Chats message window"
-msgstr ""
-
-#: data/sm.puri.Chatty.appdata.xml.in:29
-msgid "Initial development release of chatty with support for xmpp and sms."
-msgstr ""
-
-#: data/sm.puri.Chatty.desktop.in:5
-msgid "sm.puri.Chatty"
-msgstr ""
-
-#: data/sm.puri.Chatty.desktop.in:6
-msgid "SMS and XMPP chat application"
-msgstr ""
-
-#: data/sm.puri.Chatty.desktop.in:7
-msgid "XMPP;SMS;chat;jabber;messaging;modem"
-msgstr ""
+#: data/sm.puri.Chatty.desktop.in.in:6
+msgid "XMPP;SMS;chat;jabber;messaging;modem;matrix;"
+msgstr "XMPP;SMS;rozmowa;jabber;wiadomości;modem;matrix;"
 
 #: data/sm.puri.Chatty.gschema.xml:7 data/sm.puri.Chatty.gschema.xml:8
 msgid "Whether the application is launching the first time"
-msgstr ""
+msgstr "Czy aplikacja jest uruchamiana pierwszy raz"
 
 #: data/sm.puri.Chatty.gschema.xml:13
-msgid "Send message read receipts"
-msgstr ""
+msgid "Country code in ISO 3166-1 alpha-2 format"
+msgstr "Kod kraju w formacie ISO 3166-1 alpha-2"
 
 #: data/sm.puri.Chatty.gschema.xml:14
-msgid "Whether to send the status of the message if read"
-msgstr ""
+msgid "Two letter country code of the last available SIM/Network"
+msgstr "Dwuliterowy kod kraju ostatniej dostępnej karty SIM lub sieci"
 
 #: data/sm.puri.Chatty.gschema.xml:19
-msgid "Message carbon copies"
-msgstr ""
+msgid "Send message read receipts"
+msgstr "Wysyłaj potwierdzenia odczytu"
 
-#: data/sm.puri.Chatty.gschema.xml:20 src/ui/chatty-settings-dialog.ui:148
-msgid "Share chat history among devices"
-msgstr ""
+#: data/sm.puri.Chatty.gschema.xml:20
+msgid "Whether to send the status of the message if read"
+msgstr "Czy wysyłać potwierdzenie kiedy wiadomość została odczytana"
 
 #: data/sm.puri.Chatty.gschema.xml:25
-msgid "Enable Message Archive Management"
-msgstr ""
+msgid "Message carbon copies"
+msgstr "Kopie wiadomości"
 
-#: data/sm.puri.Chatty.gschema.xml:26
-msgid "Enable MAM archive synchronization from the server"
-msgstr ""
+#: data/sm.puri.Chatty.gschema.xml:26 src/ui/chatty-settings-dialog.ui:661
+msgid "Share chat history among devices"
+msgstr "Udostępniaj historię wiadomości między urządzeniami"
 
 #: data/sm.puri.Chatty.gschema.xml:31
-msgid "Send typing notifications"
-msgstr ""
+msgid "Enable Message Archive Management"
+msgstr "Włącz zarządzanie archiwami wiadomości (MAM)"
 
 #: data/sm.puri.Chatty.gschema.xml:32
+msgid "Enable MAM archive synchronization from the server"
+msgstr "Włącz zarządzanie archiwami wiadomości (MAM) z tego serwera"
+
+#: data/sm.puri.Chatty.gschema.xml:37
+msgid "Enable purple"
+msgstr "Włącz purple"
+
+#: data/sm.puri.Chatty.gschema.xml:38
+msgid "Enable purple accounts"
+msgstr "Włącz konta purple"
+
+#: data/sm.puri.Chatty.gschema.xml:43
+msgid "Send typing notifications"
+msgstr "Wysyłaj informację o pisaniu"
+
+#: data/sm.puri.Chatty.gschema.xml:44
 msgid "Whether to Send typing notifications"
-msgstr ""
+msgstr "Czy wysyłać informację o pisaniu wiadomości"
 
-#: data/sm.puri.Chatty.gschema.xml:37 data/sm.puri.Chatty.gschema.xml:38
-msgid "Mark offline users differently"
-msgstr ""
+#: data/sm.puri.Chatty.gschema.xml:49
+msgid "Strip Tracking IDs"
+msgstr "Usuwaj identyfikatory śledzenia"
 
-#: data/sm.puri.Chatty.gschema.xml:43 data/sm.puri.Chatty.gschema.xml:44
-msgid "Mark Idle users differently"
+#: data/sm.puri.Chatty.gschema.xml:50
+msgid "Whether to Remove Tracking IDs from URLs Automatically"
 msgstr ""
-
-#: data/sm.puri.Chatty.gschema.xml:49 data/sm.puri.Chatty.gschema.xml:50
-msgid "Indicate unknown contacts"
-msgstr ""
+"Czy usuwać identyfikatory śledzenia z adresów internetowych automatycznie"
 
 #: data/sm.puri.Chatty.gschema.xml:55
-msgid "Convert text to emoticons"
-msgstr ""
+msgid "Whether Strip Tracking IDs was shown"
+msgstr "Czy „Usuwaj identyfikatory śledzenia” było pokazane"
 
 #: data/sm.puri.Chatty.gschema.xml:56
-msgid "Convert text matching emoticons as real emoticons"
-msgstr ""
+msgid "Whether the Tracking IDs dialog has been shown"
+msgstr "Czy „Usuwaj identyfikatory śledzenia” zostało pokazane"
 
 #: data/sm.puri.Chatty.gschema.xml:61
-msgid "Enter key sends the message"
-msgstr ""
+msgid "Render Attachments"
+msgstr "Wyświetlaj załączniki"
 
 #: data/sm.puri.Chatty.gschema.xml:62
+msgid "Whether to Render Attachments or not"
+msgstr "Czy wyświetlać załączniki"
+
+#: data/sm.puri.Chatty.gschema.xml:67 data/sm.puri.Chatty.gschema.xml:68
+msgid "Mark Idle users differently"
+msgstr "Zaznaczaj nieaktywnych użytkowników"
+
+#: data/sm.puri.Chatty.gschema.xml:73 data/sm.puri.Chatty.gschema.xml:74
+msgid "Indicate unknown contacts"
+msgstr "Zaznaczaj nieznane kontakty"
+
+#: data/sm.puri.Chatty.gschema.xml:79
+msgid "Convert text to emoticons"
+msgstr "Zamieniaj tekst na emotikony"
+
+#: data/sm.puri.Chatty.gschema.xml:80
+msgid "Convert text matching emoticons as real emoticons"
+msgstr "Zamieniaj tekst oznaczający emotikony na prawdziwe emotikony"
+
+#: data/sm.puri.Chatty.gschema.xml:85
+msgid "Enter key sends the message"
+msgstr "Klawisz Enter wysyła wiadomość"
+
+#: data/sm.puri.Chatty.gschema.xml:86
 msgid "Whether pressing Enter key sends the message"
-msgstr ""
+msgstr "Czy wciśnięcie klawisza Enter wysyła wiadomość"
 
-#: src/chatty-application.c:54
+#: data/sm.puri.Chatty.gschema.xml:91
+msgid "Request SMS delivery reports"
+msgstr "Proś o potwierdzenia dostarczenia SMS"
+
+#: data/sm.puri.Chatty.gschema.xml:92
+msgid "Whether to request delivery reports for outgoing SMS"
+msgstr "Czy prosić o potwierdzenia dostarczenia wiadomości SMS"
+
+#: data/sm.puri.Chatty.gschema.xml:97
+msgid "Clear out stuck SMS"
+msgstr "Czyść utknięte wiadomości SMS"
+
+#: data/sm.puri.Chatty.gschema.xml:98
+msgid ""
+"Whether Chatty should clear out SMS that are stuck in receiving/unknown state"
+msgstr ""
+"Czy czyścić wiadomości SMS które utknęły w stanie odbierania lub nieznanym"
+
+#: data/sm.puri.Chatty.gschema.xml:103
+msgid "Enable experimental features"
+msgstr "Włącz funkcje eksperymentalne"
+
+#: data/sm.puri.Chatty.gschema.xml:104
+msgid "Whether to enable experimental features"
+msgstr "Czy włączyć funkcje eksperymentalne"
+
+#: data/sm.puri.Chatty.gschema.xml:109
+msgid "Window maximized"
+msgstr "Okno zmaksymalizowane"
+
+#: data/sm.puri.Chatty.gschema.xml:110
+msgid "Window maximized state"
+msgstr "Czy okno jest zmaksymalizowane"
+
+#: data/sm.puri.Chatty.gschema.xml:115
+msgid "Window size"
+msgstr "Rozmiar okna"
+
+#: data/sm.puri.Chatty.gschema.xml:116
+msgid "Window size (width, height)."
+msgstr "Rozmiar okna (szerokość, wysokość)"
+
+#: data/sm.puri.Chatty.gschema.xml:124
+msgid "PGP user ID"
+msgstr "Identyfikator użytkownika PGP"
+
+#: data/sm.puri.Chatty.gschema.xml:125
+msgid "The user ID for PGP that Chatty will use for outgoing messages"
+msgstr "Identyfikator użytkownika PGP używany dla wysyłanych wiadomości"
+
+#: data/sm.puri.Chatty.gschema.xml:130 src/ui/chatty-settings-dialog.ui:480
+msgid "Public Key Fingerprint"
+msgstr "Odcisk palca klucza publicznego"
+
+#: data/sm.puri.Chatty.gschema.xml:131
+msgid "The default keyid the remote side should use to encrypt messages to us"
+msgstr ""
+"Domyślny identyfikator klucza, którego druga strona powinna używać, aby "
+"szyfrować wiadomości do nas"
+
+#: data/sm.puri.Chatty.metainfo.xml.in.in:7
+msgid "Messaging application for mobile and desktop"
+msgstr "Aplikacja do rozmów dla telefonów i komputerów"
+
+#: data/sm.puri.Chatty.metainfo.xml.in.in:9
+msgid ""
+"Chats is a simple to use to messaging app for 1:1 communication and small "
+"groups supporting SMS, MMS, XMPP and Matrix."
+msgstr ""
+"Rozmowy to prosta w użyciu aplikacja do komunikacji nawzajem i w małych "
+"grupach obsługująca SMS-y, MMS-y, XMPP i Matriksa."
+
+#: data/sm.puri.Chatty.metainfo.xml.in.in:23
+msgid "Folded view of a chat using the light theme."
+msgstr "Złożony widok rozmowy używający trybu jasnego."
+
+#: data/sm.puri.Chatty.metainfo.xml.in.in:27
+msgid "Folded view of a chat using the dark theme."
+msgstr "Złożony widok rozmowy używający tryby ciemnego."
+
+#: data/sm.puri.Chatty.metainfo.xml.in.in:31
+msgid "Unfolded view of a chat and the chat list in the sidebar."
+msgstr "Rozłożony widok rozmowy i lista rozmów na pasku bocznym."
+
+#: data/sm.puri.Chatty.metainfo.xml.in.in:35
+msgid ""
+"The chat view using the dark theme as seen on a mobile phone running Phosh "
+"with unfolded keyboard."
+msgstr ""
+"Widok rozmowy używający trybu ciemnego na telefonie używającym środowiska "
+"Phosh z otwartą klawiaturą."
+
+#: data/sm.puri.Chatty.metainfo.xml.in.in:39
+msgid ""
+"The chat list view using the light theme as seen on a mobile phone running "
+"Phosh."
+msgstr ""
+"Widok rozmowy używający trybu jasnego na telefonie używającym środowiska "
+"Phosh."
+
+#: data/sm.puri.Chatty.metainfo.xml.in.in:43
+msgid ""
+"The SMS/MMS preferences using the light theme as seen on a mobile phone "
+"running Phosh."
+msgstr ""
+"Preferencje SMS-ów/MMS-ów używające trybu jasnego na telefonie używającym "
+"środowiska Phosh."
+
+#: data/sm.puri.Chatty.metainfo.xml.in.in:48
+msgid ""
+"The chat details view using the dark theme as seen on a mobile phone running "
+"Phosh."
+msgstr ""
+"Szczegóły rozmowy używające trybu ciemnego na telefonie używającym "
+"środowiska Phosh."
+
+#: src/chatty-application.c:71
 msgid "Show release version"
-msgstr ""
+msgstr "Wyświetla wersję wydania"
 
-#: src/chatty-application.c:55
-msgid "Start in daemon mode"
-msgstr ""
-
-#: src/chatty-application.c:56
+#: src/chatty-application.c:72
 msgid "Disable all accounts"
-msgstr ""
+msgstr "Wyłącza wszystkie konta"
 
-#: src/chatty-application.c:57
+#: src/chatty-application.c:74
 msgid "Enable libpurple debug messages"
-msgstr ""
+msgstr "Włącza wiadomości debugowania libpurple"
 
-#: src/chatty-application.c:58
-msgid "Enable verbose libpurple debug messages"
-msgstr ""
+#: src/chatty-application.c:77
+msgid "Enable verbose debug messages (repeat option for more verbosity)"
+msgstr "Włącza wiadomości debugowania (powtórz opcję dla większej dokładności)"
 
-#: src/chatty-account.c:279
-msgid "Contact added"
-msgstr ""
-
-#: src/chatty-account.c:283
-#, c-format
-msgid "User %s has added %s to the contacts"
-msgstr ""
-
-#: src/chatty-account.c:344
-#, c-format
-msgid "Authorize %s?"
-msgstr ""
-
-#: src/chatty-account.c:348
-msgid "Reject"
-msgstr ""
-
-#: src/chatty-account.c:350
-msgid "Accept"
-msgstr ""
-
-#: src/chatty-account.c:355
-#, c-format
-msgid "Add %s to contact list"
-msgstr ""
-
-#: src/chatty-buddy-list.c:191
-msgid "Send to"
-msgstr ""
-
-#: src/chatty-buddy-list.c:949
-msgid "Disconnect group chat"
-msgstr ""
-
-#: src/chatty-buddy-list.c:950
-msgid "This removes chat from chats list"
-msgstr ""
-
-#: src/chatty-buddy-list.c:954
-msgid "Delete chat with"
-msgstr ""
-
-#: src/chatty-buddy-list.c:955
-msgid "This deletes the conversation history"
-msgstr ""
-
-#: src/chatty-buddy-list.c:967 src/chatty-dialogs.c:872
-#: src/chatty-purple-request.c:187 src/chatty-settings-dialog.c:394
-#: src/ui/chatty-dialog-join-muc.ui:16 src/ui/chatty-dialog-muc-info.ui:54
-msgid "Cancel"
-msgstr ""
-
-#: src/chatty-buddy-list.c:969
-msgid "Delete"
-msgstr ""
-
-#: src/chatty-buddy-list.c:1618
-msgid "Me: "
-msgstr ""
-
-#: src/chatty-connection.c:176
-msgid "Login failed"
-msgstr ""
-
-#: src/chatty-connection.c:182
-msgid "Please check ID and password"
-msgstr ""
-
-#: src/chatty-conversation.c:1412
-msgid "Owner"
-msgstr ""
-
-#: src/chatty-conversation.c:1415
-msgid "Moderator"
-msgstr ""
-
-#: src/chatty-conversation.c:1418
-msgid "Member"
-msgstr ""
-
-#: src/chatty-conversation.c:1869
-msgid "members"
-msgstr ""
-
-#: src/chatty-conversation.c:2244
-#, c-format
-msgid "New message from %s"
-msgstr ""
-
-#: src/chatty-dialogs.c:753
-msgid "Phone Number:"
-msgstr ""
-
-#: src/chatty-dialogs.c:846
+#: src/chatty-application.c:158
 msgid "An SMS and XMPP messaging client"
-msgstr ""
+msgstr "Klient rozmów SMS i XMPP"
 
-#: src/chatty-dialogs.c:853
+#: src/chatty-application.c:166
 msgid "translator-credits"
 msgstr ""
+"Dominik Baran, 2025\n"
+"nicole mikołajczyk <git@mkljczk.pl>, 2026"
 
-#: src/chatty-dialogs.c:868 src/chatty-settings-dialog.c:390
-msgid "Set Avatar"
+#: src/chatty-application.c:191
+#, c-format
+msgid ""
+"There was an error displaying help:\n"
+"%s"
 msgstr ""
+"Wystąpił problem z wyświetleniem pomocy:\n"
+"%s"
 
-#: src/chatty-dialogs.c:871 src/chatty-purple-request.c:189
-#: src/chatty-settings-dialog.c:393
-msgid "Open"
-msgstr ""
-
-#: src/chatty-folks.c:613
-msgid "Mobile"
-msgstr ""
-
-#: src/chatty-folks.c:615
-msgid "Work"
-msgstr ""
-
-#: src/chatty-folks.c:617
-msgid "Home"
-msgstr ""
-
-#: src/chatty-folks.c:619
-msgid "Other"
-msgstr ""
-
-#: src/chatty-lurch.c:116
-msgid "Encryption not available"
-msgstr ""
-
-#: src/chatty-lurch.c:209 src/chatty-lurch.c:215
-msgid "This chat is not encrypted"
-msgstr ""
-
-#: src/chatty-lurch.c:212
-msgid "Encryption is not available"
-msgstr ""
-
-#: src/chatty-lurch.c:219
-msgid "This chat is encrypted"
-msgstr ""
-
-#: src/chatty-message-list.c:73 src/chatty-message-list.c:78
-msgid "This is a IM conversation."
-msgstr ""
-
-#: src/chatty-message-list.c:74 src/chatty-message-list.c:84
-msgid "Your messages are not encrypted,"
-msgstr ""
-
-#: src/chatty-message-list.c:75
-msgid "ask your counterpart to use E2EE."
-msgstr ""
-
-#: src/chatty-message-list.c:79
-msgid "Your messages are secured"
-msgstr ""
-
-#: src/chatty-message-list.c:80
-msgid "by end-to-end encryption."
-msgstr ""
-
-#: src/chatty-message-list.c:83
-msgid "This is a SMS conversation."
-msgstr ""
-
-#: src/chatty-message-list.c:85
-msgid "and carrier rates may apply."
-msgstr ""
-
-#: src/chatty-notify.c:75
-msgid "Open Message"
-msgstr ""
-
-#: src/chatty-notify.c:80
-msgid "Message Received"
-msgstr ""
-
-#: src/chatty-notify.c:86
-msgid "Message Error"
-msgstr ""
-
-#: src/chatty-notify.c:92
-msgid "Account Info"
-msgstr ""
-
-#: src/chatty-notify.c:98
-msgid "Account Connected"
-msgstr ""
-
-#: src/chatty-notify.c:105
-msgid "Open Account Settings"
-msgstr ""
-
-#: src/chatty-notify.c:108
-msgid "Account Disconnected"
-msgstr ""
-
-#: src/chatty-purple-notify.c:40
+#: src/chatty-application.c:193 src/chatty-manager.c:681
+#: src/chatty-message-bar.c:468 src/purple/chatty-purple-notify.c:35
+#: src/purple/chatty-purple.c:199 src/purple/chatty-purple.c:619
+#: src/dialogs/chatty-new-chat-dialog.c:227
+#: src/dialogs/chatty-settings-dialog.c:219
+#: src/dialogs/chatty-settings-dialog.c:668
+#: src/dialogs/chatty-settings-dialog.c:705
+#: src/dialogs/chatty-settings-dialog.c:821
+#: src/dialogs/chatty-settings-dialog.c:857
+#: src/dialogs/chatty-settings-dialog.c:872
+#: src/dialogs/chatty-settings-dialog.c:889
+#: src/dialogs/chatty-settings-dialog.c:901
+#: src/dialogs/chatty-settings-dialog.c:1535 src/ui/chatty-main-view.ui:73
 msgid "Close"
-msgstr ""
+msgstr "Zamknij"
 
-#: src/chatty-purple-request.c:182
-msgid "Save File..."
-msgstr ""
+#: src/chatty-avatar.c:182 src/chatty-contact-list.c:393
+msgid "Send To"
+msgstr "Wyślij do"
 
-#: src/chatty-purple-request.c:183
-msgid "Open File..."
-msgstr ""
+#: src/chatty-chat-list.c:194
+msgid "Select a contact with the <b>“+”</b> button in the titlebar."
+msgstr "Wybierz kontakt używając przycisku <b>„+”</b> na pasku tytułu."
 
-#: src/chatty-purple-request.c:189
-msgid "Save"
-msgstr ""
+#: src/chatty-chat-list.c:198
+msgid "Add instant messaging accounts in Preferences."
+msgstr "Dodaj konta komunikatorów w Preferencjach."
 
-#: src/chatty-settings-dialog.c:108
-msgid "connected"
-msgstr ""
+#: src/chatty-chat-list.c:234 src/chatty-contact-list.c:282
+msgid "No Search Results"
+msgstr "Brak wyników wyszukiwania"
 
-#: src/chatty-settings-dialog.c:110
-msgid "connecting…"
-msgstr ""
+#: src/chatty-chat-list.c:235
+msgid "Try different search"
+msgstr "Spróbuj wyszukać coś innego"
 
-#: src/chatty-settings-dialog.c:112
-msgid "disconnected"
-msgstr ""
+#: src/chatty-chat-list.c:240
+msgid "No archived chats"
+msgstr "Brak zarchiwizowanych rozmów"
 
-#: src/chatty-settings-dialog.c:287
-msgid "Select Protocol"
-msgstr ""
+#: src/chatty-chat-list.c:242
+msgid "Start Chatting"
+msgstr "Zacznij rozmawiać"
 
-#: src/chatty-settings-dialog.c:292
-msgid "Add XMPP account"
-msgstr ""
+#: src/chatty-chat-page.c:195 src/chatty-chat-page.c:204
+msgid "This is an MMS conversation"
+msgstr "To jest rozmowa MMS"
 
-#: src/chatty-settings-dialog.c:507 src/ui/chatty-settings-dialog.ui:462
+#: src/chatty-chat-page.c:197 src/chatty-chat-page.c:212
+#: src/chatty-chat-page.c:218
+msgid "Your messages are not encrypted, and carrier rates may apply"
+msgstr ""
+"Twoje wiadomości nie są zaszyfrowane, i mogą obowiązywać opłaty operatora"
+
+#: src/chatty-chat-page.c:207
+msgid "This is an SMS/MMS conversation"
+msgstr "To jest rozmowa SMS/MMS"
+
+#: src/chatty-chat-page.c:210
+msgid "This is an SMS conversation"
+msgstr "To jest rozmowa SMS"
+
+#: src/chatty-chat-page.c:216
+msgid "This is an IM conversation"
+msgstr "To jest rozmowa poprzez komunikator"
+
+#: src/chatty-chat-page.c:222
+msgid "Your messages are encrypted"
+msgstr "Twoje rozmowy są zaszyfrowane"
+
+#: src/chatty-chat-page.c:225
+msgid "Your messages are not encrypted"
+msgstr "Twoje rozmowy nie są zaszyfrowane"
+
+#: src/chatty-chat.c:726
+msgid "Empty room"
+msgstr "Pusty pokój"
+
+#. TRANSLATORS: %s are name/user-id/phone numbers of two users
+#: src/chatty-chat.c:733
+#, c-format
+msgid "%s and %s"
+msgstr "%s i %s"
+
+#: src/chatty-chat.c:735
+#, c-format
+msgid "%s and %u other"
+msgid_plural "%s and %u others"
+msgstr[0] "%s i %u inna osoba"
+msgstr[1] "%s i %u inne osoby"
+msgstr[2] "%s i %u innych osób"
+
+#: src/chatty-contact-list.c:247 src/dialogs/chatty-mm-chat-info.c:127
+msgid "Unknown Contact"
+msgstr "Nieznany kontakt"
+
+#: src/chatty-contact-list.c:283
+msgid "Try different search, or type a valid number to create new chat"
+msgstr ""
+"Spróbuj wyszukać coś innego, lub wpisz poprawny numer aby zacząć nową rozmowę"
+
+#: src/chatty-contact-list.c:289
+msgid "No Contacts"
+msgstr "Brak kontaktów"
+
+#: src/chatty-clock.c:87
+msgid "Just Now"
+msgstr "Teraz"
+
+#. TRANSLATORS: Timestamp with 12 hour time, e.g. “06∶42 PM”.
+#. * See https://docs.gtk.org/glib/method.DateTime.format.html
+#. * Note, that this is a regular colon to ensure times are not
+#. * reversed in RTL locales, see https://gitlab.gnome.org/Teams/Websites/developer.gnome.org-hig/-/issues/127
+#.
+#: src/chatty-clock.c:98 src/chatty-clock.c:137
+msgid "%I:%M %p"
+msgstr "%I:%M %p"
+
+#: src/chatty-clock.c:107
+#, c-format
+msgid "%<PRIi64> minute ago"
+msgid_plural "%<PRIi64> minutes ago"
+msgstr[0] "%<PRIi64> minutę temu"
+msgstr[1] "%<PRIi64> minuty temu"
+msgstr[2] "%<PRIi64> minut temu"
+
+#. TRANSLATORS:
+#. * Note, that this is a regular colon to ensure times are not
+#. * reversed in RTL locales, see https://gitlab.gnome.org/Teams/Websites/developer.gnome.org-hig/-/issues/127
+#.
+#: src/chatty-clock.c:120
+msgid "Today %H:%M"
+msgstr "Dzisiaj o %H:%M"
+
+#. TRANSLATORS: Timestamp with 12 hour time, e.g. “Today 06∶42 PM”.
+#. * See https://docs.gtk.org/glib/method.DateTime.format.html
+#. * Note, that this is a regular colon to ensure times are not
+#. * reversed in RTL locales, see https://gitlab.gnome.org/Teams/Websites/developer.gnome.org-hig/-/issues/127
+#.
+#: src/chatty-clock.c:130
+msgid "Today %I:%M %p"
+msgstr "Dzisiaj o %I:%M %p"
+
+#: src/chatty-clock.c:144
+msgid "Yesterday %H:%M"
+msgstr "Wczoraj o %H:%M"
+
+#. TRANSLATORS: Timestamp with 12 hour time, e.g. “Yesterday 06∶42 PM”.
+#. * See https://docs.gtk.org/glib/method.DateTime.format.html
+#. * Note, that this is a regular colon to ensure times are not
+#. * reversed in RTL locales, see https://gitlab.gnome.org/Teams/Websites/developer.gnome.org-hig/-/issues/127
+#.
+#: src/chatty-clock.c:151
+msgid "Yesterday %I:%M %p"
+msgstr "Wczoraj o %I:%M %p"
+
+#. TRANSLATORS:
+#. * Note, that this is a regular colon to ensure times are not
+#. * reversed in RTL locales, see https://gitlab.gnome.org/Teams/Websites/developer.gnome.org-hig/-/issues/127
+#.
+#: src/chatty-clock.c:176
+msgid "%Y-%m-%d %H:%M"
+msgstr "%Y-%m-%d %H:%M"
+
+#. TRANSLATORS: Timestamp with 12 hour time, e.g. “Today 06∶42 PM”.
+#. * See https://docs.gtk.org/glib/method.DateTime.format.html
+#. * Note, that this is a regular colon to ensure times are not
+#. * reversed in RTL locales, see https://gitlab.gnome.org/Teams/Websites/developer.gnome.org-hig/-/issues/127
+#.
+#: src/chatty-clock.c:183
+msgid "%Y-%m-%d %I:%M %p"
+msgstr "%Y-%m-%d %I:%M %p"
+
+#: src/chatty-clock.c:185
+msgid "%Y-%m-%d"
+msgstr "%Y-%m-%d"
+
+#: src/chatty-file-item.c:142 src/chatty-file-item.c:157
+msgid "Contact"
+msgstr "Kontakt"
+
+#: src/chatty-file-item.c:154
+#, c-format
+msgid "Contact: %s"
+msgstr "Kontakt: %s"
+
+#: src/chatty-file-item.c:175
+#, c-format
+msgid "Invite: %s"
+msgstr "Zaproś: %s"
+
+#: src/chatty-file-item.c:178
+msgctxt "Invitation to event"
+msgid "Invitation"
+msgstr "Zaproszenie"
+
+#. TRANSLATORS: %s is the Device ID
+#: src/chatty-fp-row.c:130
+#, c-format
+msgid "Device ID %s fingerprint:"
+msgstr "Odcisk palca identyfikatora urządzenia %s:"
+
+#. TRANSLATORS: %s is the chat room name
+#: src/chatty-invite-page.c:72
+#, c-format
+msgid "Do you want to join “%s”?"
+msgstr "Czy chcesz dołączyć do „%s”?"
+
+#: src/chatty-list-row.c:123
+msgid "Owner"
+msgstr "Właściciel"
+
+#: src/chatty-list-row.c:126
+msgid "Moderator"
+msgstr "Moderator"
+
+#: src/chatty-list-row.c:129
+msgid "Member"
+msgstr "Członek"
+
+#: src/chatty-list-row.c:264 src/chatty-notification.c:180
+msgid "Picture"
+msgstr "Obraz"
+
+#: src/chatty-list-row.c:267 src/chatty-notification.c:184
+msgid "Video"
+msgstr "Wideo"
+
+#: src/chatty-list-row.c:270
+msgid "Audio"
+msgstr "Dźwięk"
+
+#: src/chatty-list-row.c:273
+msgid "Location"
+msgstr "Położenie"
+
+#: src/chatty-list-row.c:276 src/chatty-list-row.c:293
+#: src/chatty-notification.c:176
+msgid "File"
+msgstr "Plik"
+
+#: src/chatty-list-row.c:279
+msgid "MMS Message"
+msgstr "Wiadomość MMS"
+
+#: src/chatty-list-row.c:295
+msgid "Multiple Files"
+msgstr "Wiele plików"
+
+#: src/chatty-main-view.c:125
+msgid "Account disconnected"
+msgstr "Rozłączono konto"
+
+#: src/chatty-main-view.c:127
+msgid "Account connecting…"
+msgstr "Łączenie z kontem…"
+
+#: src/chatty-manager.c:679
+#, c-format
+msgid "“%s” is not a valid URI"
+msgstr "„%s” nie jest poprawnym adresem"
+
+#: src/chatty-message-bar.c:466 src/purple/chatty-purple.c:195
+#: src/chatty-window.c:392
+msgid "Alert"
+msgstr "Alert"
+
+#: src/chatty-message-bar.c:467
+msgid "Found and automatically deleted tracking IDs from the pasted link."
+msgstr ""
+"Znaleziono i automatycznie usunięto identyfikatory śledzenia z wklejonego "
+"linku."
+
+#: src/chatty-message-bar.c:469
+msgid "Don't Show Again"
+msgstr "Nie pokazuj więcej"
+
+#: src/chatty-message.c:230
+msgid "Got an encrypted message, but couldn't decrypt due to missing keys"
+msgstr ""
+"Otrzymano zaszyfrowaną wiadomość, ale nie mogła zostać odszyfrowana z powodu "
+"brakujących kluczy"
+
+#: src/chatty-notification.c:150
+#, c-format
+msgid "New message from %s"
+msgstr "Nowa wiadomość od osoby %s"
+
+#: src/chatty-notification.c:152
+msgid "Message Received"
+msgstr "Otrzymano wiadomość"
+
+#: src/chatty-notification.c:188
+msgid "Audio File"
+msgstr "Plik dźwiękowy"
+
+#: src/chatty-notification.c:195
+msgid "MMS"
+msgstr "MMS"
+
+#: src/chatty-notification.c:207
+#, c-format
+msgid "%i Message"
+msgid_plural "%i Messages"
+msgstr[0] "%i wiadomość"
+msgstr[1] "%i wiadomości"
+msgstr[2] "%i wiadomości"
+
+#: src/chatty-side-bar.c:355
+msgid "Any Protocol"
+msgstr "Dowolny protokół"
+
+#: src/chatty-side-bar.c:356 src/ui/chatty-settings-dialog.ui:731
+msgid "Matrix"
+msgstr "Matrix"
+
+#: src/chatty-side-bar.c:357 src/dialogs/chatty-new-chat-dialog.c:615
+#: src/dialogs/chatty-settings-dialog.c:1121
+#: src/ui/chatty-settings-dialog.ui:255
+msgid "SMS/MMS"
+msgstr "SMS-y/MMS-y"
+
+#: src/chatty-side-bar.c:360 src/ui/chatty-settings-dialog.ui:720
+msgid "XMPP"
+msgstr "XMPP"
+
+#: src/chatty-side-bar.c:363 src/ui/chatty-settings-dialog.ui:744
+msgid "Telegram"
+msgstr "Telegram"
+
+#: src/chatty-side-bar.c:385
+msgid "Archived"
+msgstr "Zarchiwizowano"
+
+#: src/purple/chatty-purple-notify.c:26 src/purple/chatty-purple.c:613
+#: src/dialogs/chatty-new-chat-dialog.c:223
+#: src/dialogs/chatty-settings-dialog.c:215
+msgid "Error"
+msgstr "Błąd"
+
+#: src/purple/chatty-purple-request.c:218
+msgid "Save File…"
+msgstr "Zapisz plik…"
+
+#: src/purple/chatty-purple-request.c:220
+msgid "Open File…"
+msgstr "Otwórz plik…"
+
+#: src/purple/chatty-purple.c:197
+#, c-format
+msgid "User %s has added %s to the contacts"
+msgstr "Usoba %s dodała osobę %s do kontaktów"
+
+#: src/purple/chatty-purple.c:283 src/dialogs/chatty-settings-dialog.c:477
+#: src/ui/chatty-ma-account-details.ui:144
+#: src/ui/chatty-pp-account-details.ui:80
 msgid "Delete Account"
-msgstr ""
+msgstr "Usuń konto"
 
-#: src/chatty-settings-dialog.c:510
+#: src/purple/chatty-purple.c:285
+#, c-format
+msgid "Authorize %s?"
+msgstr "Upoważnić osobę %s?"
+
+#: src/purple/chatty-purple.c:289
+#, c-format
+msgid "Add %s to contact list"
+msgstr "Dodaj osobę %s do listy kontaktów"
+
+#: src/purple/chatty-purple.c:293 src/chatty-window.c:396
+#: src/chatty-window.c:492 src/dialogs/chatty-settings-dialog.c:483
+#: src/ui/chatty-dialog-wrong-pw.ui:23 src/ui/chatty-dialog-new-chat.ui:31
+#: src/ui/chatty-settings-dialog.ui:25 src/ui/chatty-settings-dialog.ui:55
+#: src/ui/chatty-settings-dialog.ui:75 src/ui/chatty-verification-page.ui:129
+#: src/ui/chatty-verification-page.ui:158
+msgid "_Cancel"
+msgstr "_Anuluj"
+
+#: src/purple/chatty-purple.c:294
+msgid "Authorize"
+msgstr "Upoważnij"
+
+#: src/purple/chatty-purple.c:618
+msgid "Please check ID and password"
+msgstr "Proszę sprawdzić identyfikator i hasło"
+
+#. TRANSLATORS: You may copy translations from https://github.com/matrix-org/matrix-spec-proposals/blob/old_master/data-definitions/sas-emoji.json
+#. * if available
+#: src/chatty-verification-page.c:27
+msgid "Dog"
+msgstr "Pies"
+
+#. "U+1F436"
+#: src/chatty-verification-page.c:28
+msgid "Cat"
+msgstr "Kot"
+
+#. "U+1F431"
+#: src/chatty-verification-page.c:29
+msgid "Lion"
+msgstr "Lew"
+
+#. "U+1F981"
+#: src/chatty-verification-page.c:30
+msgid "Horse"
+msgstr "Koń"
+
+#. "U+1F40E"
+#: src/chatty-verification-page.c:31
+msgid "Unicorn"
+msgstr "Jednorożec"
+
+#. "U+1F984"
+#: src/chatty-verification-page.c:32
+msgid "Pig"
+msgstr "Świnia"
+
+#. "U+1F437"
+#: src/chatty-verification-page.c:33
+msgid "Elephant"
+msgstr "Słoń"
+
+#. "U+1F418"
+#: src/chatty-verification-page.c:34
+msgid "Rabbit"
+msgstr "Królik"
+
+#. "U+1F430"
+#: src/chatty-verification-page.c:35
+msgid "Panda"
+msgstr "Panda"
+
+#. "U+1F43C"
+#: src/chatty-verification-page.c:36
+msgid "Rooster"
+msgstr "Kurczak"
+
+#. "U+1F413"
+#: src/chatty-verification-page.c:37
+msgid "Penguin"
+msgstr "Pingwin"
+
+#. "U+1F427"
+#: src/chatty-verification-page.c:38
+msgid "Turtle"
+msgstr "Żółw"
+
+#. "U+1F422"
+#: src/chatty-verification-page.c:39
+msgid "Fish"
+msgstr "Ryba"
+
+#. "U+1F41F"
+#: src/chatty-verification-page.c:40
+msgid "Octopus"
+msgstr "Ośmiornica"
+
+#. "U+1F419"
+#: src/chatty-verification-page.c:41
+msgid "Butterfly"
+msgstr "Motyl"
+
+#. "U+1F98B"
+#: src/chatty-verification-page.c:42
+msgid "Flower"
+msgstr "Kwiat"
+
+#. "U+1F337"
+#: src/chatty-verification-page.c:43
+msgid "Tree"
+msgstr "Drzewo"
+
+#. "U+1F333"
+#: src/chatty-verification-page.c:44
+msgid "Cactus"
+msgstr "Kaktus"
+
+#. "U+1F335"
+#: src/chatty-verification-page.c:45
+msgid "Mushroom"
+msgstr "Grzyb"
+
+#. "U+1F344"
+#: src/chatty-verification-page.c:46
+msgid "Globe"
+msgstr "Kula ziemska"
+
+#. "U+1F30F"
+#: src/chatty-verification-page.c:47
+msgid "Moon"
+msgstr "Księżyc"
+
+#. "U+1F319"
+#: src/chatty-verification-page.c:48
+msgid "Cloud"
+msgstr "Chmura"
+
+#. "U+2601U+FE0F"
+#: src/chatty-verification-page.c:49
+msgid "Fire"
+msgstr "Ogień"
+
+#. "U+1F525"
+#: src/chatty-verification-page.c:50
+msgid "Banana"
+msgstr "Banan"
+
+#. "U+1F34C"
+#: src/chatty-verification-page.c:51
+msgid "Apple"
+msgstr "Jabłko"
+
+#. "U+1F34E"
+#: src/chatty-verification-page.c:52
+msgid "Strawberry"
+msgstr "Truskawka"
+
+#. "U+1F353"
+#: src/chatty-verification-page.c:53
+msgid "Corn"
+msgstr "Kukurydza"
+
+#. "U+1F33D"
+#: src/chatty-verification-page.c:54
+msgid "Pizza"
+msgstr "Pizza"
+
+#. "U+1F355"
+#: src/chatty-verification-page.c:55
+msgid "Cake"
+msgstr "Tort"
+
+#. "U+1F382"
+#: src/chatty-verification-page.c:56
+msgid "Heart"
+msgstr "Serce"
+
+#. "U+2764U+FE0F"
+#: src/chatty-verification-page.c:57
+msgid "Smiley"
+msgstr "Uśmiech"
+
+#. "U+1F600"
+#: src/chatty-verification-page.c:58
+msgid "Robot"
+msgstr "Robot"
+
+#. "U+1F916"
+#: src/chatty-verification-page.c:59
+msgid "Hat"
+msgstr "Kapelusz"
+
+#. "U+1F3A9"
+#: src/chatty-verification-page.c:60
+msgid "Glasses"
+msgstr "Okulary"
+
+#. "U+1F453"
+#: src/chatty-verification-page.c:61
+msgid "Spanner"
+msgstr "Klucz płaski"
+
+#. "U+1F527"
+#: src/chatty-verification-page.c:62
+msgid "Santa"
+msgstr "Św. Mikołaj"
+
+#. "U+1F385"
+#: src/chatty-verification-page.c:63
+msgid "Thumbs Up"
+msgstr "Kciuk w górę"
+
+#. "U+1F44D"
+#: src/chatty-verification-page.c:64
+msgid "Umbrella"
+msgstr "Parasol"
+
+#. "U+2602U+FE0F"
+#: src/chatty-verification-page.c:65
+msgid "Hourglass"
+msgstr "Klepsydra"
+
+#. "U+231B"
+#: src/chatty-verification-page.c:66
+msgid "Clock"
+msgstr "Zegar"
+
+#. "U+23F0"
+#: src/chatty-verification-page.c:67
+msgid "Gift"
+msgstr "Prezent"
+
+#. "U+1F381"
+#: src/chatty-verification-page.c:68
+msgid "Light Bulb"
+msgstr "Żarówka"
+
+#. "U+1F4A1"
+#: src/chatty-verification-page.c:69
+msgid "Book"
+msgstr "Książka"
+
+#. "U+1F4D5"
+#: src/chatty-verification-page.c:70
+msgid "Pencil"
+msgstr "Ołówek"
+
+#. "U+270FU+FE0F"
+#: src/chatty-verification-page.c:71
+msgid "Paperclip"
+msgstr "Spinacz"
+
+#. "U+1F4CE"
+#: src/chatty-verification-page.c:72
+msgid "Scissors"
+msgstr "Nożyczki"
+
+#. "U+2702U+FE0F"
+#: src/chatty-verification-page.c:73
+msgid "Lock"
+msgstr "Zamek"
+
+#. "U+1F512"
+#: src/chatty-verification-page.c:74
+msgid "Key"
+msgstr "Klucz"
+
+#. "U+1F511"
+#: src/chatty-verification-page.c:75
+msgid "Hammer"
+msgstr "Młotek"
+
+#. "U+1F528"
+#: src/chatty-verification-page.c:76
+msgid "Telephone"
+msgstr "Telefon"
+
+#. "U+260EU+FE0F"
+#: src/chatty-verification-page.c:77
+msgid "Flag"
+msgstr "Flaga"
+
+#. "U+1F3C1"
+#: src/chatty-verification-page.c:78
+msgid "Train"
+msgstr "Pociąg"
+
+#. "U+1F682"
+#: src/chatty-verification-page.c:79
+msgid "Bicycle"
+msgstr "Rower"
+
+#. "U+1F6B2"
+#: src/chatty-verification-page.c:80
+msgid "Aeroplane"
+msgstr "Samolot"
+
+#. "U+2708U+FE0F"
+#: src/chatty-verification-page.c:81
+msgid "Rocket"
+msgstr "Rakieta"
+
+#. "U+1F680"
+#: src/chatty-verification-page.c:82
+msgid "Trophy"
+msgstr "Puchar"
+
+#. "U+1F3C6"
+#: src/chatty-verification-page.c:83
+msgid "Ball"
+msgstr "Piłka"
+
+#. "U+26BD"
+#: src/chatty-verification-page.c:84
+msgid "Guitar"
+msgstr "Gitara"
+
+#. "U+1F3B8"
+#: src/chatty-verification-page.c:85
+msgid "Trumpet"
+msgstr "Trąbka"
+
+#. "U+1F3BA"
+#: src/chatty-verification-page.c:86
+msgid "Bell"
+msgstr "Dzwonek"
+
+#. "U+1F514"
+#: src/chatty-verification-page.c:87
+msgid "Anchor"
+msgstr "Kotwica"
+
+#. "U+2693"
+#: src/chatty-verification-page.c:88
+msgid "Headphones"
+msgstr "Słuchawki"
+
+#. "U+1F3A7"
+#: src/chatty-verification-page.c:89
+msgid "Folder"
+msgstr "Katalog"
+
+#. "U+1F4C1"
+#: src/chatty-verification-page.c:90
+msgid "Pin"
+msgstr "Pinezka"
+
+#: src/chatty-verification-page.c:387
+msgid "Show Emojis"
+msgstr "Wyświetl emotikony"
+
+#: src/chatty-verification-page.c:389
+msgid "Show Numbers"
+msgstr "Wyświetl liczby"
+
+#: src/chatty-utils.c:298
+#, c-format
+msgid "%s %s %s %s"
+msgstr "%s %s %s %s"
+
+#: src/chatty-utils.c:300 src/chatty-utils.c:304
+#, c-format
+msgid "%s %s %s"
+msgstr "%s %s %s"
+
+#: src/chatty-utils.c:306 src/chatty-utils.c:309
+#, c-format
+msgid "%s %s"
+msgstr "%s %s"
+
+#: src/chatty-window.c:393
+msgid "You shall no longer be notified for new messages, continue?"
+msgstr ""
+"Nie będziesz otrzymywać powiadomień o nowych wiadomościach, czy chcesz "
+"kontynuować?"
+
+#: src/chatty-window.c:397
+msgid "Block"
+msgstr "Zablokuj"
+
+#: src/chatty-window.c:484
+#, c-format
+msgid "Delete chat with “%s”"
+msgstr "Usuń rozmowę z „%s”"
+
+#: src/chatty-window.c:485
+msgid "This deletes the conversation history"
+msgstr "To usunie historię konwersacji"
+
+#: src/chatty-window.c:487
+#, c-format
+msgid "Disconnect group chat “%s”"
+msgstr "Opuść czat grupowy „%s”"
+
+#: src/chatty-window.c:488
+msgid "This removes chat from chats list"
+msgstr "To usunie rozmowę z listy rozmów"
+
+#: src/chatty-window.c:493 src/dialogs/chatty-settings-dialog.c:484
+msgid "Delete"
+msgstr "Usuń"
+
+#. TRANSLATORS: %u is the number of members in a room
+#: src/dialogs/chatty-ma-chat-info.c:124
+#, c-format
+msgid "%u member"
+msgid_plural "%u members"
+msgstr[0] "%u członek"
+msgstr[1] "%u członków"
+msgstr[2] "%u członków"
+
+#: src/dialogs/chatty-mm-chat-info.c:146
+msgctxt "Refer to self in contact list"
+msgid "You"
+msgstr "Ty"
+
+#: src/dialogs/chatty-pp-chat-info.c:108
+#: src/dialogs/chatty-ma-account-details.c:168
+#: src/dialogs/chatty-pp-account-details.c:115
+msgid "Set Avatar"
+msgstr "Ustaw awatar"
+
+#: src/dialogs/chatty-pp-chat-info.c:115
+#: src/dialogs/chatty-ma-account-details.c:175
+#: src/dialogs/chatty-pp-account-details.c:122
+msgid "Images"
+msgstr "Obrazy"
+
+#: src/dialogs/chatty-pp-chat-info.c:204
+msgid "Encryption is not available"
+msgstr "Szyfrowanie nie jest dostępne"
+
+#: src/dialogs/chatty-pp-chat-info.c:208
+msgid "This chat is encrypted"
+msgstr "Ta rozmowa jest szyfrowana"
+
+#: src/dialogs/chatty-pp-chat-info.c:212
+msgid "This chat is not encrypted"
+msgstr "Ta rozmowa nie jest szyfrowana"
+
+#: src/dialogs/chatty-pp-chat-info.c:236
+msgid "Encryption not available"
+msgstr "Szyfrowanie nie jest dostępne"
+
+#: src/dialogs/chatty-pp-chat-info.c:257
+#, c-format
+msgid "%u Member"
+msgid_plural "%u Members"
+msgstr[0] "%u członek"
+msgstr[1] "%u członków"
+msgstr[2] "%u członków"
+
+#: src/dialogs/chatty-pp-chat-info.c:292 src/ui/chatty-settings-dialog.ui:385
+msgid "Phone Number"
+msgstr "Numer telefonu"
+
+#: src/dialogs/chatty-pp-chat-info.c:295 src/ui/chatty-pp-chat-info.ui:88
+msgid "XMPP ID"
+msgstr "Identyfikator XMPP"
+
+#: src/dialogs/chatty-pp-chat-info.c:301 src/ui/chatty-ma-chat-info.ui:28
+#: src/ui/chatty-ma-account-details.ui:91
+msgid "Matrix ID"
+msgstr "Identyfikator Matriksowy"
+
+#: src/dialogs/chatty-pp-chat-info.c:305
+msgid "Telegram ID"
+msgstr "Identyfikator Telegramowy"
+
+#: src/dialogs/chatty-new-chat-dialog.c:171
+msgid "Add"
+msgstr "Dodaj"
+
+#: src/dialogs/chatty-new-chat-dialog.c:181
+msgid "Create"
+msgstr "Utwórz"
+
+#: src/dialogs/chatty-new-chat-dialog.c:187
+msgid "Add Contact"
+msgstr "Dodaj kontakt"
+
+#: src/dialogs/chatty-new-chat-dialog.c:225
+#, c-format
+msgid "Error opening GNOME Contacts: %s"
+msgstr "Błąd otwierania Kontaktów GNOME: %s"
+
+#: src/dialogs/chatty-new-chat-dialog.c:457
+msgid "SMS"
+msgstr "SMS"
+
+#: src/dialogs/chatty-new-chat-dialog.c:615
+msgid "You"
+msgstr "Ty"
+
+#: src/dialogs/chatty-ma-account-details.c:418
+#: src/dialogs/chatty-pp-account-details.c:171
+msgid "connected"
+msgstr "połączono"
+
+#: src/dialogs/chatty-ma-account-details.c:420
+#: src/dialogs/chatty-pp-account-details.c:173
+msgid "connecting…"
+msgstr "łączenie…"
+
+#: src/dialogs/chatty-ma-account-details.c:422
+#: src/dialogs/chatty-pp-account-details.c:175
+msgid "disconnected"
+msgstr "rozłączono"
+
+#: src/dialogs/chatty-settings-dialog.c:217
+#, c-format
+msgid "Error saving account: %s"
+msgstr "Błąd zapisywania konta: %s"
+
+#: src/dialogs/chatty-settings-dialog.c:272
+#, c-format
+msgid "Failed to verify server: %s"
+msgstr "Weryfikacja serwera się nie powiodła: %s"
+
+#: src/dialogs/chatty-settings-dialog.c:274
+msgid "Failed to verify server"
+msgstr "Weryfikacja serwera się nie powiodła"
+
+#: src/dialogs/chatty-settings-dialog.c:280
+msgid "Couldn't get Home server address"
+msgstr "Nie można uzyskać adresu serwera domowego"
+
+#: src/dialogs/chatty-settings-dialog.c:479
 #, c-format
 msgid "Delete account %s?"
-msgstr ""
+msgstr "Usunąć konto %s?"
 
-#: src/chatty-utils.c:47
-msgid "About "
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:664
+#, c-format
+msgid "Chatty cannot find a valid PGP Key for %s."
+msgstr "Chatty nie może znaleźć prawidłowego klucza PGP dla %s."
 
-#: src/chatty-utils.c:48
-msgid "Less than "
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:666
+msgid "Invalid Signing ID"
+msgstr "Nieprawidłowy identyfikator podpisu"
 
-#: src/chatty-utils.c:49
-msgid " seconds"
+#: src/dialogs/chatty-settings-dialog.c:701
+#, c-format
+msgid "The entered Key ID %s does not match the found PGP Key for %s:%s."
 msgstr ""
+"Wprowadzony identyfikator klucza %s nie pasuje do znalezionego klucza PGP "
+"dla %s:%s."
 
-#: src/chatty-utils.c:50
-msgid " minute"
+#: src/dialogs/chatty-settings-dialog.c:703
+msgid "Cannot Find Signing Key"
+msgstr "Nie można znaleźć klucza podpisu"
+
+#: src/dialogs/chatty-settings-dialog.c:706
+#: src/dialogs/chatty-settings-dialog.c:952
+msgid "I Know What I am Doing"
+msgstr "Wiem co robię"
+
+#: src/dialogs/chatty-settings-dialog.c:788
+#: src/dialogs/chatty-settings-dialog.c:870
+#: src/dialogs/chatty-settings-dialog.c:887
+msgid "Cannot Create Signing Key"
+msgstr "Nie można utworzyć klucza podpisu"
+
+#: src/dialogs/chatty-settings-dialog.c:789
+#: src/dialogs/chatty-settings-dialog.c:886
+#, c-format
+msgid "Error creating the PGP ID. Please check the logs for more details."
 msgstr ""
+"Nie można utworzyć identyfikatora PGP. Zajrzyj w dziennik, aby uzyskać "
+"więcej informacji."
 
-#: src/chatty-utils.c:51
-msgid " minutes"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:802
+#, c-format
+msgid "Key %s was created for ID %s"
+msgstr "Utworzono klucz %s dla identyfikatora %s"
 
-#: src/chatty-utils.c:52
-msgid " hour"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:803
+msgid "Successfully Created Key"
+msgstr "Pomyślnie utworzono klucz"
 
-#: src/chatty-utils.c:53
-msgid " hours"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:855
+msgid "Empty Entries"
+msgstr "Puste pola"
 
-#: src/chatty-utils.c:54
-msgid " day"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:856
+msgid "All entries must be filled to create a PGP Key"
+msgstr "Wszystkie pola muszą być wypełnione, aby utworzyć klucz PGP"
 
-#: src/chatty-utils.c:55
-msgid " days"
-msgstr ""
-
-#: src/chatty-utils.c:56
-msgid " month"
-msgstr ""
-
-#: src/chatty-utils.c:57
-msgid " months"
-msgstr ""
-
-#: src/chatty-utils.c:58
-msgid " year"
-msgstr ""
-
-#: src/chatty-utils.c:59
-msgid " years"
-msgstr ""
-
-#: src/chatty-utils.c:63
-msgid "s"
-msgstr ""
-
-#: src/chatty-utils.c:64 src/chatty-utils.c:65
-msgid "m"
-msgstr ""
-
-#: src/chatty-utils.c:66 src/chatty-utils.c:67
-msgid "h"
-msgstr ""
-
-#: src/chatty-utils.c:68 src/chatty-utils.c:69
-msgid "d"
-msgstr ""
-
-#: src/chatty-utils.c:70
-msgid "mo"
-msgstr ""
-
-#: src/chatty-utils.c:71
-msgid "mos"
-msgstr ""
-
-#: src/chatty-utils.c:72 src/chatty-utils.c:73
-msgid "y"
-msgstr ""
-
-#: src/chatty-utils.c:176
-msgid "Over"
-msgstr ""
-
-#: src/chatty-utils.c:180
-msgid "Almost"
-msgstr ""
-
-#: src/chatty-window.c:40 src/chatty-window.c:44 src/chatty-window.c:48
-msgid "Choose a contact"
-msgstr ""
-
-#: src/chatty-window.c:41
+#: src/dialogs/chatty-settings-dialog.c:869
+#, c-format
 msgid ""
-"Select an <b>SMS</b> or <b>Instant Message</b> contact with the <b>\"+\"</b> "
-"button in the titlebar."
-msgstr ""
+"%s already has key with fingerprint %s. Please choose a different PGP ID"
+msgstr "%s już ma klucz o odcisku %s. Proszę wybrać inny identyfikator PGP"
 
-#: src/chatty-window.c:45
+#: src/dialogs/chatty-settings-dialog.c:898
+#, c-format
+msgid "Creating key for ID %s."
+msgstr "Tworzenie klucza dla identyfikatora %s."
+
+#: src/dialogs/chatty-settings-dialog.c:899
+msgid "Creating Key"
+msgstr "Tworzenie klucza"
+
+#. Translators: This means that the existing key will be there, but there will be a new key that Chatty will use by default instead of the existing one.
+#: src/dialogs/chatty-settings-dialog.c:947
+#, c-format
 msgid ""
-"Select an <b>Instant Message</b> contact with the \"+\" button in the "
-"titlebar."
+"Chatty is currently set to use PGP key: %s. The new key will be used instead "
+"of the existing one!"
 msgstr ""
+"Chatty obecnie używa klucza PGP %s. Nowy klucz będzie używany zamiast "
+"istniejącego!"
 
-#: src/chatty-window.c:49
-msgid "Start a <b>SMS</b> chat with with the \"+\" button in the titlebar."
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:949
+msgid "Signing ID Present"
+msgstr "Identyfikator podpisu jest obecny"
 
-#: src/chatty-window.c:50 src/chatty-window.c:53
-msgid ""
-"For <b>Instant Messaging</b> add or activate an account in <i>\"preferences"
-"\"</i>."
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:951 src/ui/chatty-dialog-join-muc.ui:16
+#: src/ui/chatty-info-dialog.ui:23 src/ui/chatty-info-dialog.ui:32
+msgid "Cancel"
+msgstr "Anuluj"
 
-#: src/chatty-window.c:52
-msgid "Start chatting"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:1107
+msgid "Restart Chatty to disable Purple"
+msgstr "Uruchom Chatty ponownie, aby wyłączyć Purple"
 
-#: src/ui/chatty-dialog-join-muc.ui:12 src/ui/chatty-window.ui:19
-msgid "New Group Chat"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:1123
+#: src/ui/chatty-settings-dialog.ui:290
+msgid "Purple"
+msgstr "Purple"
 
-#: src/ui/chatty-dialog-join-muc.ui:28
-msgid "Join Chat"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:1125
+msgid "New Account"
+msgstr "Nowe konto"
 
-#: src/ui/chatty-dialog-join-muc.ui:80 src/ui/chatty-dialog-new-chat.ui:213
-msgid "Select chat account"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:1127
+#: src/ui/chatty-settings-dialog.ui:363
+msgid "Blocked Contacts"
+msgstr "Zablokowane kontakty"
 
-#: src/ui/chatty-dialog-join-muc.ui:153
-msgid "Password (optional)"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:1129
+#: src/ui/chatty-settings-dialog.ui:272
+msgid "PGP Settings"
+msgstr "Ustawienia PGP"
 
-#: src/ui/chatty-dialog-muc-info.ui:25
-msgid "Group Details"
-msgstr ""
+#: src/dialogs/chatty-settings-dialog.c:1131
+msgid "New PGP Key"
+msgstr "Nowy klucz PGP"
 
-#: src/ui/chatty-dialog-muc-info.ui:50
-msgid "Invite Contact"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:66
-msgid "Invite"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:162
-msgid "Room topic"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:219
-msgid "Room settings"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:242 src/ui/chatty-dialog-user-info.ui:209
-msgid "Notifications"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:243
-msgid "Show notification badge"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:258
-msgid "Status Messages"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:259
-msgid "Show status messages in chat"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:274
-msgid "Edit topic"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:275
-msgid "Users may change the topic"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:290
-msgid "Persistent"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:291
-msgid "Room persists after the last user left"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:313
-msgid "0 members"
-msgstr ""
-
-#: src/ui/chatty-dialog-muc-info.ui:409
-msgid "Invite Message"
-msgstr ""
-
-#: src/ui/chatty-dialog-new-chat.ui:25
-msgid "Start Chat"
-msgstr ""
-
-#: src/ui/chatty-dialog-new-chat.ui:53
-msgid "New Contact"
-msgstr ""
-
-#: src/ui/chatty-dialog-new-chat.ui:80 src/ui/chatty-window.ui:112
-msgid "Add Contact"
-msgstr ""
-
-#: src/ui/chatty-dialog-new-chat.ui:263
-msgid "Name (optional)"
-msgstr ""
-
-#: src/ui/chatty-dialog-new-chat.ui:300
-msgid "Add in GNOME Contacts"
-msgstr ""
-
-#: src/ui/chatty-dialog-user-info.ui:12 src/ui/chatty-window.ui:98
-msgid "Chat Details"
-msgstr ""
-
-#: src/ui/chatty-dialog-user-info.ui:96
-msgid "XMPP ID"
-msgstr ""
-
-#: src/ui/chatty-dialog-user-info.ui:111 src/ui/chatty-dialog-user-info.ui:224
-msgid "Encryption"
-msgstr ""
-
-#: src/ui/chatty-dialog-user-info.ui:126 src/ui/chatty-settings-dialog.ui:380
-msgid "Status"
-msgstr ""
-
-#: src/ui/chatty-dialog-user-info.ui:225
-msgid "Secure messaging using OMEMO"
-msgstr ""
-
-#: src/ui/chatty-dialog-user-info.ui:246
-msgid "Fingerprints"
-msgstr ""
-
-#: src/ui/chatty-message-list-popover.ui:18
-msgid "Copy"
-msgstr ""
-
-#: src/ui/chatty-pane-msg-view.ui:14
-msgid "Unencrypted"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:12 src/ui/chatty-window.ui:57
+#: src/dialogs/chatty-settings-dialog.c:1133
 msgid "Preferences"
-msgstr ""
+msgstr "Preferencje"
 
-#: src/ui/chatty-settings-dialog.ui:21
+#: src/dialogs/chatty-settings-dialog.c:1161
+#: src/ui/chatty-pp-account-details.ui:60 src/ui/chatty-settings-dialog.ui:245
+msgid "Protocol"
+msgstr "Protokół"
+
+#. TRANSLATORS: Only translate 'or'
+#: src/dialogs/chatty-settings-dialog.c:1422
+msgid "@user:matrix.org or user@example.com"
+msgstr "@uzytkownik:matrix.org lub uzytkownik@example.com"
+
+#: src/dialogs/chatty-settings-dialog.c:1533
+msgid "Experimental Setting!"
+msgstr "Opcja eksperymentalna!"
+
+#: src/dialogs/chatty-settings-dialog.c:1534
+msgid ""
+"This setting is experimental and may cause loss of SMS. Use at your own risk!"
+msgstr ""
+"Ta opcja jest eksperymentalna i może prowadzić do utraty SMS-ów. Używasz na "
+"własne ryzyko!"
+
+#: src/matrix/chatty-ma-account.c:77
+#, c-format
+msgid "Please enter password for “%s”, homeserver: %s"
+msgstr "Wprowadź hasło dla „%s”, serwer domowy: %s"
+
+#: src/matrix/chatty-ma-key-chat.c:73
+msgid "Key Verification"
+msgstr "Weryfikacja klucza"
+
+#: src/mm/chatty-mmsd.c:253
+#, c-format
+msgid "Error Delivering Message to %s"
+msgstr "Błąd doręczania wiadomości do %s"
+
+#: src/mm/chatty-mmsd.c:254
+msgid "See logs for more details"
+msgstr "Zajrzyj w dziennik, aby uzyskać więcej informacji"
+
+#: src/mm/chatty-mmsd.c:572 src/mm/chatty-mmsd.c:633 src/mm/chatty-mmsd.c:656
+msgid "MMS cannot be sent"
+msgstr "Nie udało się wysłać MMS-a"
+
+#: src/mm/chatty-mmsd.c:574
+msgid "Please send less attachments"
+msgstr "Proszę wysłać mniej załączników"
+
+#: src/mm/chatty-mmsd.c:635
+msgid "Could not resize image to be small enough"
+msgstr "Nie można zmienić rozmiaru obrazu, by był wystarczająco mały"
+
+#: src/mm/chatty-mmsd.c:653
+#, c-format
+msgid "The attachment is too large"
+msgid_plural "Attachments are too large"
+msgstr[0] "Załącznik jest zbyt duży"
+msgstr[1] "Załączniki są zbyt duże"
+msgstr[2] "Załączniki są zbyt duże"
+
+#. TRANSLATORS: Timestamp for minute accuracy, e.g. “2020-08-11 15:27”.
+#. See https://docs.gtk.org/glib/method.DateTime.format.html
+#.
+#: src/mm/chatty-mmsd.c:984
+msgid "%Y-%m-%d %H∶%M"
+msgstr "%H∶%M %d.%m.%Y"
+
+#: src/mm/chatty-mmsd.c:1308
+#, c-format
+msgid "You received an MMS, but it expired on: %s"
+msgstr "Otrzymano wiadomość MMS, ale wygasła %s"
+
+#: src/mm/chatty-mmsd.c:1311
+#, c-format
+msgid "You received an MMS, but it cannot be retrieved"
+msgstr "Otrzymano wiadomość MMS, ale nie można uzyskać jej zawartości"
+
+#: src/mm/chatty-mmsd.c:1313
+msgid "You received an empty MMS."
+msgstr "Otrzymano pustą wiadomość MMS."
+
+#: src/mm/chatty-mmsd.c:1794 src/mm/chatty-mmsd.c:1842
+#, c-format
+msgid "Automatically Retrying for  %i MMS"
+msgid_plural "Automatically Retrying for  %i MMSes..."
+msgstr[0] "Automatycznie ponawiam dla  %i MMS-a"
+msgstr[1] "Automatycznie ponawiam dla  %i MMS-ów…"
+msgstr[2] "Automatycznie ponawiam dla  %i MMS-ów…"
+
+#: src/mm/chatty-mmsd.c:1799
+msgid "Temporary Error Sending MMS"
+msgstr "Chwilowy błąd podczas wysyłania MMS-a"
+
+#: src/mm/chatty-mmsd.c:1847
+msgid "Temporary Error Receiving MMS"
+msgstr "Chwilowy błąd podczas otrzymywania MMS-a"
+
+#: src/mm/chatty-mmsd.c:2065
+msgid "MMSC is not configured"
+msgstr "MMSC nie jest skonfigurowane"
+
+#: src/mm/chatty-mmsd.c:2068
+msgid "APN is not configured correctly"
+msgstr "APN nie jest prawidłowo skonfigurowany"
+
+#: src/mm/chatty-mmsd.c:2071
+msgid "Mobile Data is not configured"
+msgstr "Dane mobilne nie są skonfigurowane"
+
+#: src/mm/chatty-mmsd.c:2074
+msgid "Mobile Data is off"
+msgstr "Dane mobilne są wyłączone"
+
+#: src/mm/chatty-mmsd.c:2077
+msgid "Unknown Error"
+msgstr "Nieznany błąd"
+
+#: src/mm/chatty-mmsd.c:2082
+#, c-format
+msgid "Chatty cannot process %i MMS"
+msgid_plural "Chatty cannot process %i MMSes..."
+msgstr[0] "Chatty nie może przetworzyć %i MMS-a"
+msgstr[1] "Chatty nie może przetworzyć %i MMS-ów…"
+msgstr[2] "Chatty nie może przetworzyć %i MMS-ów…"
+
+#: src/mm/chatty-mm-account.c:345 src/mm/chatty-mm-account.c:396
+#, c-format
+msgid "Error Sending SMS to %s"
+msgstr "Błąd wysyłania wiadomości SMS do rozmowy %s"
+
+#: src/mm/chatty-mm-account.c:532
+#, c-format
+msgid "Error Sending MMS to %s"
+msgstr "Błąd wysyłania wiadomości MMS do rozmowy %s"
+
+#: src/ui/chatty-attachment.ui:48
+msgid "Remove Attachment"
+msgstr "Usuń załącznik"
+
+#: src/ui/chatty-dialog-wrong-pw.ui:15
+msgid "Incorrect password"
+msgstr "Niewłaściwe hasło"
+
+#: src/ui/chatty-dialog-wrong-pw.ui:33
+msgid "_OK"
+msgstr "_OK"
+
+#: src/ui/chatty-dialog-wrong-pw.ui:47
+msgid "Please re-enter the Password."
+msgstr "Proszę wprowadzić hasło ponownie."
+
+#: src/ui/chatty-dialog-wrong-pw.ui:53 src/ui/chatty-pp-account-details.ui:70
+#: src/ui/chatty-settings-dialog.ui:794
+msgid "Password"
+msgstr "Hasło"
+
+#: src/ui/chatty-dialog-join-muc.ui:7
+msgid "New Group Chat"
+msgstr "Nowa rozmowa grupowa"
+
+#: src/ui/chatty-dialog-join-muc.ui:22
+msgid "Join Chat"
+msgstr "Dołącz do rozmowy"
+
+#: src/ui/chatty-dialog-join-muc.ui:62 src/ui/chatty-dialog-new-chat.ui:188
+msgid "Select chat account"
+msgstr "Wybierz konto rozmów"
+
+#: src/ui/chatty-dialog-join-muc.ui:90
+msgid "Room address"
+msgstr "Adres pokoju"
+
+#: src/ui/chatty-dialog-join-muc.ui:100
+msgid "Room alias (optional)"
+msgstr "Alias pokoju (opcjonalnie)"
+
+#: src/ui/chatty-dialog-join-muc.ui:110
+msgid "Nickname (optional)"
+msgstr "Pseudonim (opcjonalnie)"
+
+#: src/ui/chatty-dialog-join-muc.ui:120
+msgid "Password (optional)"
+msgstr "Hasło (opcjonalnie)"
+
+#: src/ui/chatty-dialog-new-chat.ui:72
+msgid "Group Title"
+msgstr "Nazwa grupy"
+
+#: src/ui/chatty-dialog-new-chat.ui:114
+msgid "Add members from contacts…"
+msgstr "Dodaj członków z kontaktów…"
+
+#: src/ui/chatty-dialog-new-chat.ui:151
+msgid "Send To:"
+msgstr "Wyślij do:"
+
+#: src/ui/chatty-dialog-new-chat.ui:211 src/ui/chatty-info-dialog.ui:114
+msgid "Contact ID"
+msgstr "Identyfikator kontaktu"
+
+#: src/ui/chatty-dialog-new-chat.ui:221
+msgid "Name (optional)"
+msgstr "Nazwa (opcjonalnie)"
+
+#: src/ui/chatty-dialog-new-chat.ui:258
+msgid "Add to Contacts"
+msgstr "Dodaj do kontaktów"
+
+#: src/ui/chatty-file-item.ui:84
+msgid "Save…"
+msgstr "Zapisz…"
+
+#: src/ui/chatty-info-dialog.ui:5 src/ui/chatty-main-view.ui:126
+msgid "Chat Details"
+msgstr "Szczegóły rozmowy"
+
+#: src/ui/chatty-info-dialog.ui:41
+msgid "Apply"
+msgstr "Zastosuj"
+
+#. Translators: This is invite to a chat room
+#: src/ui/chatty-info-dialog.ui:55
+msgid "Invite"
+msgstr "Zaproś"
+
+#: src/ui/chatty-info-dialog.ui:134
+msgid "Invite message"
+msgstr "Wiadomość zaproszenia"
+
+#: src/ui/chatty-invite-page.ui:62
+msgid "_Accept"
+msgstr "_Akceptuj"
+
+#: src/ui/chatty-invite-page.ui:86
+msgid "_Reject"
+msgstr "Od_rzuć"
+
+#: src/ui/chatty-ma-chat-info.ui:21 src/ui/chatty-pp-chat-info.ui:59
+msgid "Chat"
+msgstr "Rozmowa"
+
+#: src/ui/chatty-ma-chat-info.ui:35
+msgid "Topic"
+msgstr "Temat"
+
+#: src/ui/chatty-ma-chat-info.ui:41
+msgid "Room version"
+msgstr "Wersja pokoju"
+
+#: src/ui/chatty-ma-chat-info.ui:49 src/ui/chatty-pp-chat-info.ui:110
+msgid "Chat settings"
+msgstr "Ustawienia rozmowy"
+
+#: src/ui/chatty-ma-chat-info.ui:52 src/ui/chatty-pp-chat-info.ui:95
+#: src/ui/chatty-pp-chat-info.ui:132
+msgid "Encryption"
+msgstr "Szyfrowanie"
+
+#: src/ui/chatty-ma-chat-info.ui:53 src/ui/chatty-pp-chat-info.ui:133
+msgid "Encrypt Messages"
+msgstr "Szyfruj wiadomości"
+
+#: src/ui/chatty-ma-chat-info.ui:68
+msgid "Chat Members"
+msgstr "Członkowie rozmowy"
+
+#: src/ui/chatty-main-view.ui:12 src/ui/chatty-settings-dialog.ui:14
+#: src/ui/chatty-side-bar.ui:19
 msgid "Back"
-msgstr ""
+msgstr "Wróć"
 
-#: src/ui/chatty-settings-dialog.ui:41
-msgid "_Add"
-msgstr ""
+#: src/ui/chatty-main-view.ui:41 src/ui/chatty-list-row.ui:169
+msgid "Call"
+msgstr "Zadzwoń"
 
-#: src/ui/chatty-settings-dialog.ui:54
+#: src/ui/chatty-main-view.ui:137
+msgid "_Leave Chat"
+msgstr "_Opuść rozmowę"
+
+#: src/ui/chatty-main-view.ui:145
+msgid "_Block Contact"
+msgstr "Za_blokuj kontakt"
+
+#: src/ui/chatty-main-view.ui:153
+msgid "_Unblock Contact"
+msgstr "Odblok_uj kontakt"
+
+#: src/ui/chatty-main-view.ui:161
+msgid "_Archive chat"
+msgstr "_Archiwizuj rozmowę"
+
+#: src/ui/chatty-main-view.ui:169
+msgid "Unarchive chat"
+msgstr "Cofnij archiwizację czatu"
+
+#: src/ui/chatty-main-view.ui:177
+msgid "_Delete Chat"
+msgstr "_Usuń rozmowę"
+
+#: src/ui/chatty-message-row.ui:161
+msgid "Copy Text"
+msgstr "Kopiuj tekst"
+
+#: src/ui/chatty-pp-chat-info.ui:23 src/ui/chatty-pp-account-details.ui:39
+msgid "Change Avatar"
+msgstr "Zmień awatar"
+
+#: src/ui/chatty-pp-chat-info.ui:36 src/ui/chatty-pp-account-details.ui:26
+msgid "Delete Avatar"
+msgstr "Usuń awatar"
+
+#: src/ui/chatty-pp-chat-info.ui:67
+msgid "Room topic"
+msgstr "Temat pokoju"
+
+#: src/ui/chatty-pp-chat-info.ui:81
+msgid "User"
+msgstr "Użytkownik"
+
+#: src/ui/chatty-pp-chat-info.ui:102 src/ui/chatty-ma-account-details.ui:53
+#: src/ui/chatty-pp-account-details.ui:65
+msgid "Status"
+msgstr "Status"
+
+#: src/ui/chatty-pp-chat-info.ui:115
+msgid "Notifications"
+msgstr "Powiadomienia"
+
+#: src/ui/chatty-pp-chat-info.ui:123
+msgid "Status Messages"
+msgstr "Wiadomości statusu"
+
+#: src/ui/chatty-pp-chat-info.ui:124
+msgid "Show status messages in chat"
+msgstr "Wyświetlaj wiadomości statusu w rozmowie"
+
+#: src/ui/chatty-pp-chat-info.ui:143
+msgid "Fingerprints"
+msgstr "Odciski palca"
+
+#: src/ui/chatty-pp-chat-info.ui:162
+msgid "User List"
+msgstr "Lista użytkowników"
+
+#: src/ui/chatty-mm-chat-info.ui:20
+msgid "Title"
+msgstr "Tytuł"
+
+#: src/ui/chatty-mm-chat-info.ui:23
+msgid "Blank for default"
+msgstr "Pozostaw puste dla domyślnego"
+
+#: src/ui/chatty-mm-chat-info.ui:32
+msgid "Group Members"
+msgstr "Członkowie grupy"
+
+#: src/ui/chatty-list-row.ui:33
+msgid "Copy Number"
+msgstr "Skopiuj numer"
+
+#: src/ui/chatty-ma-account-details.ui:58
+msgid "Name"
+msgstr "Nazwa"
+
+#: src/ui/chatty-ma-account-details.ui:64
+msgid "Email"
+msgstr "Adres e-mail"
+
+#: src/ui/chatty-ma-account-details.ui:69
+msgid "Phone"
+msgstr "Numer telefonu"
+
+#: src/ui/chatty-ma-account-details.ui:74
+msgid "Advanced information"
+msgstr "Zaawansowane informacje"
+
+#: src/ui/chatty-ma-account-details.ui:77
+msgid "Homeserver"
+msgstr "Serwer domowy"
+
+#: src/ui/chatty-ma-account-details.ui:83
+msgid "Copy homeserver URL"
+msgstr "Skopiuj adres serwera domowego"
+
+#: src/ui/chatty-ma-account-details.ui:97 src/ui/chatty-ma-user-row.ui:68
+msgid "Copy user ID"
+msgstr "Skopiuj identyfikator użytkownika"
+
+#: src/ui/chatty-ma-account-details.ui:105
+msgid "Device ID"
+msgstr "Identyfikator urządzenia"
+
+#: src/ui/chatty-ma-account-details.ui:111
+msgid "Copy device ID"
+msgstr "Skopiuj identyfikator urządzenia"
+
+#: src/ui/chatty-ma-account-details.ui:121
+msgid "Sensitive information"
+msgstr "Wrażliwe informacje"
+
+#: src/ui/chatty-ma-account-details.ui:124
+msgid "Access token"
+msgstr "Token dostępu"
+
+#: src/ui/chatty-pp-account-details.ui:55
+msgid "Account ID"
+msgstr "Identyfikator konta"
+
+#: src/ui/chatty-pp-account-details.ui:88
+msgid "Own Fingerprint"
+msgstr "Własny odcisk palca"
+
+#: src/ui/chatty-progress-button.ui:19
+msgid "Download file from server"
+msgstr "Pobierz plik z serwera"
+
+#: src/ui/chatty-settings-dialog.ui:35
 msgid "_Save"
-msgstr ""
+msgstr "Zapi_sz"
 
-#: src/ui/chatty-settings-dialog.ui:88
+#: src/ui/chatty-settings-dialog.ui:45 src/ui/chatty-settings-dialog.ui:65
+#: src/ui/chatty-settings-dialog.ui:85
+msgid "_Apply"
+msgstr "Z_astosuj"
+
+#: src/ui/chatty-settings-dialog.ui:136
 msgid "Accounts"
-msgstr ""
+msgstr "Konta"
 
-#: src/ui/chatty-settings-dialog.ui:102
-msgid "Add new account…"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:114
+#: src/ui/chatty-settings-dialog.ui:153 src/ui/chatty-settings-dialog.ui:639
 msgid "Privacy"
-msgstr ""
+msgstr "Prywatność"
 
-#: src/ui/chatty-settings-dialog.ui:119
-msgid "Message Receipts"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:158
+msgid "Read Receipts"
+msgstr "Potwierdzenia przeczytania"
 
-#: src/ui/chatty-settings-dialog.ui:120
-msgid "Confirm received messages"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:133
-msgid "Message Archive Management"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:134
-msgid "Sync conversations with chat server"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:147
-msgid "Message Carbon Copies"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:162
-msgid "Typing Notification"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:163
-msgid "Send typing messages"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:179
-msgid "Chats List"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:171
+msgid "Typing Indicators"
+msgstr "Wskaźnik pisania"
 
 #: src/ui/chatty-settings-dialog.ui:184
-msgid "Indicate Offline Contacts"
-msgstr ""
+msgid "Remove Tracking IDs From URLs"
+msgstr "Usuwaj identyfikatory śledzące z adresów URL"
 
-#: src/ui/chatty-settings-dialog.ui:185
-msgid "Grey out avatars from offline contacts"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:198
-msgid "Indicate Idle Contacts"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:199
-msgid "Blur avatars from offline contacts"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:212
-msgid "Indicate Unknown Contacts"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:197
+msgid "Show Attachment Previews"
+msgstr "Wyświetlaj podgląd załączników"
 
 #: src/ui/chatty-settings-dialog.ui:213
-msgid "Color unknown contact ID red"
-msgstr ""
-
-#: src/ui/chatty-settings-dialog.ui:229
 msgid "Editor"
-msgstr ""
+msgstr "Edytor"
 
-#: src/ui/chatty-settings-dialog.ui:234
-msgid "Graphical Emoticons"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:217
+msgid "Convert Emoticons"
+msgstr "Konwertuj emotikony"
 
-#: src/ui/chatty-settings-dialog.ui:235
-msgid "Convert ASCII emoticons"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:218
+msgid "When you type :) it will be changed to 😃"
+msgstr "Kiedy wpiszesz „:)”, zamieni się w „😃”"
 
-#: src/ui/chatty-settings-dialog.ui:248
-msgid "Return = Send Message"
-msgstr ""
+#. TRANSLATORS: Return is the Enter key.
+#: src/ui/chatty-settings-dialog.ui:231
+msgid "Send Messages With Enter"
+msgstr "Wyślij wiadomość klawiszem Enter"
 
-#: src/ui/chatty-settings-dialog.ui:249
-msgid "Send message with return key"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:323
+msgid "Request Delivery Reports"
+msgstr "Żądaj potwierdzeń doręczenia"
 
-#: src/ui/chatty-settings-dialog.ui:318
-msgid "Account ID"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:335
+msgid "Clear Stuck SMS"
+msgstr "Wyczyść oczekujące SMS-y"
 
-#: src/ui/chatty-settings-dialog.ui:351
-msgid "Protocol"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:349
+msgid "SMIL for MMS"
+msgstr "SMIL dla MMS-ów"
 
-#: src/ui/chatty-settings-dialog.ui:409 src/ui/chatty-settings-dialog.ui:702
-msgid "Password"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:350
+msgid "Enable rich media embedding"
+msgstr "Włącz osadzanie multimediów"
 
-#: src/ui/chatty-settings-dialog.ui:479
-msgid "Own Fingerprint"
+#: src/ui/chatty-settings-dialog.ui:381
+msgid "MMS Carrier Settings"
+msgstr "Ustawienia operatora MMS"
+
+#: src/ui/chatty-settings-dialog.ui:391
+msgid "Your modem's phone number"
+msgstr "Numer telefonu modemu"
+
+#: src/ui/chatty-settings-dialog.ui:399
+msgid "MMSC"
+msgstr "MMSC"
+
+#: src/ui/chatty-settings-dialog.ui:411
+msgid "APN"
+msgstr "APN"
+
+#: src/ui/chatty-settings-dialog.ui:423
+msgid "Proxy"
+msgstr "Proxy"
+
+#: src/ui/chatty-settings-dialog.ui:447
+msgid "Current PGP Key"
+msgstr "Bieżący klucz PGP"
+
+#: src/ui/chatty-settings-dialog.ui:448
+msgid ""
+"Chatty can use any existing key embedded with gpg. However, you are given "
+"the option to generate a key specifically for Chatty below."
 msgstr ""
+"Chatty może korzystać z dowolnego klucza GPG. Możesz jednak wygenerować "
+"klucz specjalnie dla Chatty poniżej."
+
+#: src/ui/chatty-settings-dialog.ui:453
+msgid "Generate Chatty PGP Key"
+msgstr "Wygeneruj klucz GPG dla Chatty"
+
+#: src/ui/chatty-settings-dialog.ui:467
+msgid "Signing ID"
+msgstr "Identyfikator podpisu"
+
+#: src/ui/chatty-settings-dialog.ui:472
+msgid "foo@example.com"
+msgstr "foo@example.com"
+
+#: src/ui/chatty-settings-dialog.ui:485
+msgid "Optional"
+msgstr "Opcjonalnie"
 
 #: src/ui/chatty-settings-dialog.ui:505
-msgid "Other Devices"
+msgid ""
+"This will generate a key for use with Chatty. Please note that this will not "
+"install the key on a smart card."
 msgstr ""
+"Ta opcja wygeneruje klucz do wykorzystania przez Chatty. Pamiętaj, że ta "
+"opcja nie zainstaluje go na karcie smartcard."
 
-#: src/ui/chatty-settings-dialog.ui:589
-msgid "XMPP"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:508
+msgid "Full Name"
+msgstr "Imię i nazwisko"
 
-#: src/ui/chatty-settings-dialog.ui:603
-msgid "Matrix"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:520
+msgid "PGP ID"
+msgstr "Identyfikator PGP"
 
-#: src/ui/chatty-settings-dialog.ui:618
-msgid "Telegram"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:533
+msgid "PGP Passphrase"
+msgstr "Hasło PGP"
 
-#: src/ui/chatty-settings-dialog.ui:676
-msgid "Provider"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:562
+msgid "You won't be notified by messages from blocked contacts"
+msgstr "Nie otrzymasz powiadomień o wiadomościach od zablokowanych kontaktów"
 
-#: src/ui/chatty-window.ui:32
-msgid "New Direct Chat"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:593
+msgid "No Blocked Chats"
+msgstr "Brak zablokowanych rozmów"
 
-#: src/ui/chatty-window.ui:70
-msgid "About Chats"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:622
+msgid "Enable Purple Accounts"
+msgstr "Włącz konta Purple"
 
-#: src/ui/chatty-window.ui:138
-msgid "Add to GNOME Contacts"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:645
+msgid "Message Archive Management"
+msgstr "Zarządzanie archiwum wiadomości"
 
-#: src/ui/chatty-window.ui:163
-msgid "Leave Chat"
-msgstr ""
+#: src/ui/chatty-settings-dialog.ui:646
+msgid "Sync conversations with chat server"
+msgstr "Synchronizuj konwersacje z serwerem czatu"
 
-#: src/ui/chatty-window.ui:176
-msgid "Delete Chat"
+#: src/ui/chatty-settings-dialog.ui:660
+msgid "Message Carbon Copies"
+msgstr "Kopie wiadomości"
+
+#: src/ui/chatty-settings-dialog.ui:775
+msgid "User ID"
+msgstr "Identyfikator użytkownika"
+
+#: src/ui/chatty-settings-dialog.ui:800
+msgid "Home server"
+msgstr "Serwer domowy"
+
+#: src/ui/chatty-settings-dialog.ui:810
+msgid "_Add"
+msgstr "Dod_aj"
+
+#: src/ui/chatty-settings-dialog.ui:838
+msgid "Add _New Account"
+msgstr "Dodaj _nowe konto"
+
+#: src/ui/chatty-side-bar.ui:27
+msgid "Add Chat"
+msgstr "Dodaj rozmowę"
+
+#: src/ui/chatty-side-bar.ui:36
+msgid "Menu"
+msgstr "Menu"
+
+#: src/ui/chatty-side-bar.ui:45
+msgid "Search"
+msgstr "Wyszukaj"
+
+#: src/ui/chatty-side-bar.ui:101
+msgid "_New Message…"
+msgstr "_Nowa wiadomość…"
+
+#: src/ui/chatty-side-bar.ui:107
+msgid "New SMS/MMS _Message…"
+msgstr "Nowa wiadomość SMS/MMS…"
+
+#: src/ui/chatty-side-bar.ui:113
+msgid "New _Group Message…"
+msgstr "Nowa wiadomość _grupowa…"
+
+#: src/ui/chatty-side-bar.ui:136
+msgctxt "show archived chat list when clicked"
+msgid "_Archived"
+msgstr "Z_archiwizowane"
+
+#: src/ui/chatty-side-bar.ui:140
+msgid "_Preferences"
+msgstr "_Preferencje"
+
+#: src/ui/chatty-side-bar.ui:144
+msgid "Keyboard _Shortcuts"
+msgstr "_Skróty klawiszowe"
+
+#: src/ui/chatty-side-bar.ui:148
+msgid "_Help"
+msgstr "P_omoc"
+
+#: src/ui/chatty-side-bar.ui:152
+msgid "About _Chats"
+msgstr "O _aplikacji"
+
+#: src/ui/chatty-verification-page.ui:24
+msgid "Incoming Verification Request"
+msgstr "Przychodzące żądanie weryfikacji"
+
+#: src/ui/chatty-verification-page.ui:42
+msgid "Verify this user to mark them as trusted."
+msgstr "Zweryfikuj użytkownika, aby oznaczyć go jako zaufanego."
+
+#: src/ui/chatty-verification-page.ui:78
+msgid ""
+"Verifying this user will mark their session as trusted, and also mark your "
+"session as trusted to them."
 msgstr ""
+"Weryfikacja tego użytkownika oznacza jego sesję jako zaufaną, a także "
+"oznaczy Twoją sesję jako zaufaną u niego."
+
+#: src/ui/chatty-verification-page.ui:98
+msgid "C_ontinue"
+msgstr "K_ontynuuj"
+
+#: src/ui/chatty-verification-page.ui:201
+msgid ""
+"Verify this user by confirming the following emoji appears on their screen"
+msgstr ""
+"Zweryfikuj tego użytkownika potwierdzając, że następujące emotikony "
+"wyświetlają się na jego ekranie"
+
+#: src/ui/chatty-verification-page.ui:378
+msgid ""
+"Verify this user by confirming the following number appears on their screen."
+msgstr ""
+"Zweryfikuj tego użytkownika potwierdzając, że następująca liczba wyświetla "
+"się na jego ekranie."
+
+#: src/ui/chatty-verification-page.ui:413
+msgid "To be secure, do this in person or use a trusted way to communicate."
+msgstr ""
+"Aby było to bezpieczne, wykonaj to osobiście lub wykorzystaj zaufaną metodę "
+"komunikacji."
+
+#: src/ui/chatty-verification-page.ui:424
+msgctxt "verb, which means 'both items are not the same'"
+msgid "_Don’t Match"
+msgstr "Nie pasują _do siebie"
+
+#: src/ui/chatty-verification-page.ui:434
+msgctxt "verb, which means 'both items are the same'"
+msgid "_Match"
+msgstr "_Pasują do siebie"
+
+#: src/ui/help-overlay.ui:14
+msgctxt "shortcut window"
+msgid "General"
+msgstr "Ogólne"
+
+#: src/ui/help-overlay.ui:19
+msgctxt "shortcut window"
+msgid "Open Menu"
+msgstr "Otworzenie menu"
+
+#: src/ui/help-overlay.ui:27
+msgctxt "shortcut window"
+msgid "Open Search"
+msgstr "Otworzenie wyszukiwania"
+
+#: src/ui/help-overlay.ui:35
+msgctxt "shortcut window"
+msgid "New Chat"
+msgstr "Nowa rozmowa"
+
+#: src/ui/help-overlay.ui:43
+msgctxt "shortcut window"
+msgid "New Group Chat"
+msgstr "Nowa rozmowa grupowa"
+
+#: src/ui/help-overlay.ui:51
+msgctxt "shortcut window"
+msgid "Show Shortcuts"
+msgstr "Wyświetlenie skrótów"
+
+#: src/ui/help-overlay.ui:62
+msgctxt "shortcut window"
+msgid "Chat"
+msgstr "Rozmowa"
+
+#: src/ui/help-overlay.ui:67
+msgctxt "shortcut window"
+msgid "Show Details"
+msgstr "Wyświetlenie szczegółów"
+
+#: src/ui/help-overlay.ui:75
+msgctxt "shortcut window"
+msgid "Close Chat"
+msgstr "Zamknięcie rozmowy"
+
+#: src/users/chatty-contact.c:324
+msgid "Mobile:"
+msgstr "Komórka:"
+
+#: src/users/chatty-contact.c:326
+msgid "Work:"
+msgstr "Służbowy:"
+
+#: src/users/chatty-contact.c:328
+msgid "Other:"
+msgstr "Inny:"
