@@ -1,3 +1,219 @@
+chatty (0.9.0~rc1) unstable; urgency=medium
+
+  [ Asier Saratsua Garmendia ]
+  * Update Basque translation
+
+  [ Balázs Úr ]
+  * Update Hungarian translation
+
+  [ Martin ]
+  * Update Slovenian translation
+
+  [ Yuri Chornoivan ]
+  * Update Ukrainian translation
+
+  [ Ekaterine Papava ]
+  * Update Georgian translation
+
+  [ Alexander Alexandrov Shopov ]
+  * Update Bulgarian translation
+
+  [ Antonio Marin ]
+  * Update Romanian translation
+
+  [ Emin Tufan Çetin ]
+  * Update Turkish translation
+
+  [ Марко Костић ]
+  * Update Serbian translation
+
+  [ Hugo Carvalho ]
+  * Update Portuguese translation
+
+  [ Yaron Shahrabani ]
+  * Update Hebrew translation
+
+  [ Danial Behzadi ]
+  * Update Persian translation
+
+  [ Juliano de Souza Camargo ]
+  * Update Brazilian Portuguese translation
+
+  [ Baurzhan Muftakhidinov ]
+  * Add Kazakh translation
+
+  [ Sebastian Krzyszkowiak ]
+  * Drop chatty_utils_window_has_toplevel_focus, use gtk_window_is_active
+    chatty_utils_window_has_toplevel_focus uses gdk_toplevel_get_state, which
+    does not allow to check whether the window has focus. What it checks
+    is whether it was instructed to *appear* focused. When not in docked mode,
+    phoc instructs all windows to appear focused, making this check always
+    true.
+    As GTK already provides a function to check for focus, drop the util
+    function and just use the GTK one instead.
+  * chatty-application: Handle open action.
+    Fixes handling of sms: URIs through D-Bus activation API.
+
+  [ Pierre Michel Augustin ]
+  * Update Haitian Creole translation
+
+  [ Guido Günther ]
+  * desktop: End  MimeType list with `;`
+    It's a list after all
+  * application: Skip first argument.
+    It's the program name
+  * application: Improve argument handling.
+    Warn if we ignore any arguments. Be more verbose when opening
+    an SMS.
+    Splitting into a function will allow us to use it for
+    `org.freedesktop.Application.open` too.
+  * ci: Switch to forky
+  * service: Don't start chatty for system users.
+    Closes: https://gitlab.gnome.org/World/Chatty/-/work_items/996
+  * build: Disable purple by default.
+    This avoids accidentally picking up libpurple
+  * packaging: Disable purple builds by default.
+    Helps: https://gitlab.gnome.org/World/Chatty/-/work_items/842
+  * gitignore: Ignore more packaging files
+  * ci: Disable the purple builds
+  * docs: De-emphasize libpurple dependent protocols.
+    Remove them from doap and docs (but keep the XMPP section in the
+    README for now).
+  * libcmatrix: Use mirror. Purism's gitlab is down
+  * ci: Avoid dependency on Purism's gitlab. Let's use local resources
+  * ci: Update shared scripts to 8605615
+  * flatpak: Use newer libcmatrix
+  * ci: Install locales.
+    Otherwise gtk fails to init locales when running the tests.
+  * build: Drop unused define.
+    Fixes: cbd2138b ("matrix-utils: Remove unused code")
+  * message-row: strchr returns const now
+  * utils: Fix macro variable.
+    It's called `_match`. The macro worked by accident as the passed in
+    variable is called `match` too.
+  * utils: Fix const char pointers.
+    Fixing the compiler warning turned up a lot more things we can/need
+    to make const.
+  * window: Move new_chat_selection_changed_cb upwards.
+    This will avoid a forward declaration
+  * new-chat-dialog: Remove show override.
+    This doesn't work for bottom sheets and we rebuild
+    the dialog anyway.
+  * new-chat-dialog: Use AdwDialog.
+    This looks way better on mobile and avoids the extra window.
+  * libcmatrix: Switch to new repo location
+  * ci: Disable flatpak for the moment.
+    It fails and just eats CI resources
+  * ci: Allow alpine jobs to fail too.
+  * matrix: Properly namespace callback
+    cm_ is libcmatrix's namespace so looking at
+    `cm_client_set_sync_callback` make it look like a a function
+    from libcmatrix which is not the case.
+  * doc: Move matrix room to main alias
+  * application: Drop superfluous guard.
+    Lots of source files include unconditionally already and the files
+    are always there.
+  * application: Listen to is-active changes.
+    There is no has-toplevel-focus property in GTK4.
+    Fixes: Fixes: fec8f1c8 ("Port to GTK4")
+  * libcmatrix: Update to latest commit.
+    Fixes: 02efc9e ("Merge branch 'db-stmt' into 'main'")
+    We have some fixes, let's give them more testing.
+  * doc: Drop XMPP from readme.
+    It's disable by default and we don't want to send a wrong message.
+  * doc: Update link to libcmatrix sources
+  * flatpak: Update libcmatrix repo URL
+  * libcmatrix: Update to 0.1.0.
+    This supports the necessary bits for redaction handling
+  * matrix: Show a placeholder for deleted messages.
+    Messages that were redacted are as "Message deleted" instead of an empty
+    bubble. This handles messages
+     - the server already redacted when we get them (stripped content,
+       `unsigned.redacted_because`)
+     - that get redacted while the chat is open (updating the existing
+       row)
+    Files are dropped from redacted messages too so they don't get
+    downloaded.
+    Needs libcmatrix with cm_event_is_redacted().
+  * chat: Add chatty_chat_delete_message_async()
+    Add a vfunc to delete a message for everyone in the chat. The base
+    class fails with G_IO_ERROR_NOT_SUPPORTED, ChattyMaChat implements
+    it by redacting the message's Matrix event via libcmatrix.
+    The test covers the default for protocols that can't delete.
+  * chat-page: Allow deleting own messages via long press.
+    Add a "Delete Message" entry to the long press menu of message
+    bubbles. It's only offered for our own, already sent Matrix messages
+    that aren't deleted yet. Selecting it asks for confirmation and then
+    redacts the message via chatty_chat_delete_message_async(). Errors
+    are shown in a dialog.
+    The test covers when the entry is offered and that activating it
+    emits ChattyMessageRow::delete-requested.
+
+  [ Ryo Nakano ]
+  * Update Japanese translation
+
+  [ Milan Crha ]
+  * contact-provider: Correct vCard attributes fetch for evolution-data-server 3.60.x.
+    This fixes a regression after https://gitlab.gnome.org/World/Chatty/-/merge_requests/1481 ,
+    which used incorrect function to get vCard attribute names, it returned
+    GObject property name instead, which not always matches the vCard attribute.
+    Closes https://gitlab.gnome.org/World/Chatty/-/work_items/998
+  * history: Make sure after successful close of DB the worker thread is stopped.
+    Close of the DB means the worker thread is not available, but instead
+    of just unreffing it rather wait for it in the main thread and only then
+    finish the close DB operation.
+    The history test can fail with too many refs on the history object
+    on slower arches, or even when just adding a delay after calling the callback
+    in the worker thread, which slows down the worker thread closing
+    and the inner GTask (which holds a reference on the history object)
+    as well.
+    Wait on the g_thread_join() in the main thread is instant, because the worker
+    thread closes itself usually before the main loop gets to the scheduled
+    idle callback.
+
+  [ luming zh ]
+  * Update Chinese (China) translation.
+    Co-authored-by: peterxy123 <peterxy99@outlook.com>
+    Reviewed-by: luming zh <lumingzh@qq.com>
+
+  [ nicole mikołajczyk ]
+  * mmsd: update glib docs link in comment
+
+  [ Anders Jonsson ]
+  * Update Swedish translation
+
+  [ Daniel Rusek ]
+  * Update Czech translation
+
+  [ Nathan Follens ]
+  * Update Dutch translation
+
+  [ Angelo Verlain ]
+  * flatpak: use `id` instead of `app-id` in manifest
+  * flatpak: use the master runtime
+  * flatpak: Drop libpurple build.
+    We don't enable it anymore
+  * flatpak: build protobuf with autotools
+    instead of cmake-ninja
+  * flatpak: Don't run evolution tests
+  * ci: Use current build jobs.
+    Update to what GNOME currently uses
+
+  [ Artur S0 ]
+  * Update Russian translation
+
+  [ Roy-Magne Mo ]
+  * Add Norwegian Nynorsk translation
+
+  [ Dominik ]
+  * Update Polish translation.
+    Co-authored-by: Dominik <kornik@blahaj.land>
+    Co-authored-by: nicole mikołajczyk <me@mkljczk.pl>
+    Contributed-by: Victoria Niedzielska <victorian@gnome.org>
+    Reviewed-by: Marcel Mrówka <micro.mail88@gmail.com>
+
+ -- Guido Günther <agx@sigxcpu.org>  Fri, 13 Nov 2026 17:57:38 +0100
+
 chatty (0.8.9) unstable; urgency=medium
 
   [ Ramal Rəhimov ]

@@ -1,6 +1,6 @@
 project(
   'chatty', 'c', 'cpp',
-  version: '0.8.9',
+  version: '0.9.0.rc1',
   meson_version: '>= 1.4.0',
 )
 

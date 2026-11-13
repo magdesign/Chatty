@@ -1,3 +1,49 @@
+chatty 0.9.0~rc1
+----------------
+Released November 2026
+* Handle `open` action
+* Don't start Chatty's service for system users
+* Modernize "New Chat" dialog a bit
+* Numerous bug fixes
+* matrix:
+  - Handle redacted messages
+  - Allow to redact messages
+* Update to libcmatrix 0.1.0
+* Allow to build with eds 3.60
+* Disable libpurple by default
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Chatty/-/work_items/996
+* Contributors:
+    * Angelo Verlain
+    * Guido Günther
+    * Milan Crha
+    * nicole mikołajczyk
+    * Sebastian Krzyszkowiak
+* UI translations:
+    * Alexander Alexandrov Shopov (bg)
+    * Anders Jonsson (sv)
+    * Antonio Marin (ro)
+    * Artur S0 (ru)
+    * Asier Saratsua Garmendia (eu)
+    * Balázs Úr (hu)
+    * Baurzhan Muftakhidinov (kk)
+    * Danial Behzadi (fa)
+    * Daniel Rusek (cs)
+    * Dominik (pl)
+    * Ekaterine Papava (ka)
+    * Emin Tufan Çetin (tr)
+    * Hugo Carvalho (pt)
+    * Juliano de Souza Camargo (pt_BR)
+    * luming zh (zh_CN)
+    * Martin (sl)
+    * Nathan Follens (nl)
+    * Pierre Michel Augustin (ht)
+    * Roy-Magne Mo (nn)
+    * Ryo Nakano (ja)
+    * Yaron Shahrabani (he)
+    * Yuri Chornoivan (uk)
+    * Марко Костић (sr)
+
 chatty 0.8.9
 ------------
 Released February 2026
