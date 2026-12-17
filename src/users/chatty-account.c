@@ -18,7 +18,7 @@
 /**
  * SECTION: chatty-account
  * @title: ChattyAccount
- * @short_description: The base class for Purple and ModemManager Accounts
+ * @short_description: The base class for Matrix and ModemManager Accounts
  */
 
 typedef struct
@@ -615,9 +615,8 @@ chatty_account_leave_chat_finish (ChattyAccount  *self,
  * @user_data: The user data for @callback
  *
  * Try to create a direct chat with the @buddies.  Different
- * protocols may have different requirements for this.  Eg:
- * currently purple XMPP requires @buddies to have exactly
- * one buddy.  The GUI is present to the user when ready.
+ * protocols may have different requirements for this.
+ * The GUI is present to the user when ready.
  */
 void
 chatty_account_start_direct_chat_async (ChattyAccount       *self,

@@ -6,9 +6,6 @@ SMS/MMS using [ModemManager] and [mmsd-tng] and matrix via [libcmatrix]
 
 ## Build and install
 
-In case you want to enable the libpurple plugin support
-have a look at [meson_options.txt](meson_options.txt)
-
 ### Getting the source
 
 ```sh
@@ -61,7 +58,7 @@ CHATTY_GDB=1 build/run -vv
 ## Backup and Restore
 
 Chatty stores data in the following locations:
-- `~/.purple` - chat history and libpurple config
+- `~/.purple` - chat history
 - `~/.purple/chatty/db/chatty-history.db` - XMPP, SMS and MMS chat history
 - `~/.purple/chatty/db/matrix.db` - Matrix chat history and related data
 - `~/.local/share/chatty/` - Downloaded files and avatars are stored here

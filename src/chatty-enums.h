@@ -14,7 +14,7 @@
 /**
  * ChattyStatus:
  *
- * Account connection status for #ChattyPpAccount
+ * Account connection status for #ChattyAccount
  */
 typedef enum
 {

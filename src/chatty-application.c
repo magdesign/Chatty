@@ -128,7 +128,6 @@ chatty_application_show_about (GSimpleAction *action,
     "Julian Sparber <jsparber@gnome.org>",
     "Leland Carlye <leland.carlye@protonmail.com>",
     "Mohammed Sadiq https://www.sadiqpk.org/",
-    "Richard Bayerle (OMEMO Plugin) https://github.com/gkdr/lurch",
     "Ruslan Marchenko <me@ruff.mobi>",
     "and more...",
     NULL
