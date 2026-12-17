@@ -1,0 +1,99 @@
+From 869bfd81c28eef38a6ac652c361615eff380d8c2 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 01:17:28 +0200
+Subject: [PATCH 4/6] verification-event: Don't continue a cancelled
+ verification
+
+m.key.verification.accept was sent even if the verification was
+cancelled already, by us or by the other side. And once the other
+side had started, it was sent again for every event that followed
+until the first one was delivered: that completed the task of
+cm_verification_event_continue_async() more than once.
+
+If the other side cancelled while we waited for it to start, the
+task never completed at all.
+
+Accept once, and fail the task when the verification is cancelled.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/events/cm-verification-event.c | 37 ++++++++++++++++++++++++++----
+ 1 file changed, 33 insertions(+), 4 deletions(-)
+
+diff --git a/src/events/cm-verification-event.c b/src/events/cm-verification-event.c
+index fd3220a..6d1e54a 100644
+--- a/src/events/cm-verification-event.c
++++ b/src/events/cm-verification-event.c
+@@ -41,21 +41,40 @@ key_verification_continue_cb (GObject      *obj,
+ static void
+ verification_event_updated_cb (CmVerificationEvent *self)
+ {
++  CmOlmSas *olm_sas;
++
+   g_assert (CM_IS_VERIFICATION_EVENT (self));
+ 
++  olm_sas = g_object_get_data (G_OBJECT (self), "olm-sas");
++
++  /* Whoever waits for the other side to start has nothing to wait for
++   * if either side gave up */
++  if (self->pending_task && olm_sas && cm_olm_sas_get_cancel_code (olm_sas))
++    {
++      g_autoptr(GTask) task = g_steal_pointer (&self->pending_task);
++
++      g_object_set_data (G_OBJECT (self), "ready-complete", GINT_TO_POINTER (FALSE));
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_CANCELLED,
++                               "The verification was cancelled: %s",
++                               cm_olm_sas_get_cancel_code (olm_sas));
++      return;
++    }
++
+   if (cm_event_get_m_type (CM_EVENT (self)) == CM_M_KEY_VERIFICATION_REQUEST &&
+       g_object_get_data (G_OBJECT (self), "start") &&
+       g_object_get_data (G_OBJECT (self), "ready-complete") &&
+       self->pending_task)
+     {
++      /* We get here for every event that follows, accept only once */
++      g_autoptr(GTask) task = g_steal_pointer (&self->pending_task);
+       g_autofree char *uri = NULL;
+       GCancellable *cancellable;
+-      CmOlmSas *olm_sas = NULL;
+       CmEvent *reply_event;
+       JsonObject *root;
+ 
+-      cancellable = g_task_get_cancellable (self->pending_task);
+-      olm_sas = g_object_get_data (G_OBJECT (self), "olm-sas");
++      g_object_set_data (G_OBJECT (self), "ready-complete", GINT_TO_POINTER (FALSE));
++
++      cancellable = g_task_get_cancellable (task);
+       reply_event = cm_olm_sas_get_accept_event (olm_sas);
+       root = cm_event_get_json (reply_event);
+       uri = g_strdup_printf ("/_matrix/client/v3/sendToDevice/m.key.verification.accept/%s",
+@@ -64,7 +83,7 @@ verification_event_updated_cb (CmVerificationEvent *self)
+                               0, root, uri, SOUP_METHOD_PUT,
+                               NULL, cancellable,
+                               key_verification_continue_cb,
+-                              g_object_ref (self->pending_task));
++                              g_steal_pointer (&task));
+     }
+ }
+ 
+@@ -339,6 +358,16 @@ cm_verification_event_continue_async (CmVerificationEvent *self,
+   olm_sas = g_object_get_data (G_OBJECT (self), "olm-sas");
+   g_return_if_fail (CM_IS_OLM_SAS (olm_sas));
+ 
++  /* Nothing to continue with if either side gave up */
++  if (cm_olm_sas_get_cancel_code (olm_sas))
++    {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_CANCELLED,
++                               "The verification was cancelled: %s",
++                               cm_olm_sas_get_cancel_code (olm_sas));
++      g_object_unref (task);
++      return;
++    }
++
+   if (cm_event_get_m_type (CM_EVENT (self)) == CM_M_KEY_VERIFICATION_REQUEST &&
+       (!g_object_get_data (G_OBJECT (self), "start") &&
+        !g_object_get_data (G_OBJECT (self), "ready-complete")))
+-- 
+2.55.0
+

@@ -1,0 +1,57 @@
+From ca6ffd27384d17753ccf86bcf7ef12647581d835 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 01:17:13 +0200
+Subject: [PATCH 2/6] olm-sas: Give a reason when cancelling a verification
+
+"reason" is a required property of m.key.verification.cancel. Some
+clients drop cancellations without it as invalid, and keep waiting.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/cm-olm-sas.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/src/cm-olm-sas.c b/src/cm-olm-sas.c
+index cbc1fca..5f36442 100644
+--- a/src/cm-olm-sas.c
++++ b/src/cm-olm-sas.c
+@@ -678,6 +678,27 @@ cm_olm_sas_get_cancel_code (CmOlmSas *self)
+   return self->cancel_code;
+ }
+ 
++static const char *
++cancel_code_get_reason (const char *cancel_code)
++{
++  if (g_strcmp0 (cancel_code, "m.timeout") == 0)
++    return "The verification timed out";
++
++  if (g_strcmp0 (cancel_code, "m.unknown_method") == 0)
++    return "The verification method isn't supported";
++
++  if (g_strcmp0 (cancel_code, "m.key_mismatch") == 0)
++    return "The keys don't match";
++
++  if (g_strcmp0 (cancel_code, "m.user_mismatch") == 0)
++    return "The users don't match";
++
++  if (g_strcmp0 (cancel_code, "m.unexpected_message") == 0)
++    return "Received an unexpected message";
++
++  return "The user cancelled the verification";
++}
++
+ CmEvent *
+ cm_olm_sas_get_cancel_event (CmOlmSas   *self,
+                              const char *cancel_code)
+@@ -711,6 +732,8 @@ cm_olm_sas_get_cancel_event (CmOlmSas   *self,
+   cm_event_set_json (event, root, NULL);
+ 
+   json_object_set_string_member (child, "code", cancel_code);
++  /* The reason is required, and what the other side may show to its user */
++  json_object_set_string_member (child, "reason", cancel_code_get_reason (cancel_code));
+ 
+   return self->key_verification_cancel;
+ }
+-- 
+2.55.0
+

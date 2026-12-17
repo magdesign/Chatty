@@ -3,3 +3,10 @@ directory=libcmatrix
 url=https://gitlab.gnome.org/guidog/libcmatrix.git
 revision=v0.1.0
 depth=1
+diff_files =
+  libcmatrix/0001-olm-sas-Support-the-hkdf-hmac-sha256.v2-MAC-method.patch,
+  libcmatrix/0002-olm-sas-Give-a-reason-when-cancelling-a-verification.patch,
+  libcmatrix/0003-olm-sas-Fix-the-check-for-outdated-verification-requ.patch,
+  libcmatrix/0004-verification-event-Don-t-continue-a-cancelled-verifi.patch,
+  libcmatrix/0005-verification-Mark-the-device-as-verified-when-the-us.patch,
+  libcmatrix/0006-olm-sas-Tell-why-a-verification-was-cancelled.patch

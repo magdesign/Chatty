@@ -1,0 +1,47 @@
+From 446d3effca649ce8d477d6a6058ab161db1d8348 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 01:17:28 +0200
+Subject: [PATCH 3/6] olm-sas: Fix the check for outdated verification requests
+
+The age of a request was taken modulo 60 instead of divided by 60:
+it wasn't the age in minutes but the seconds within a minute, so
+requests were dropped as too old depending on the second they
+arrived at, without telling the user. Verifications that begin with
+m.key.verification.start, which has no timestamp, were hit as well.
+
+Compute minutes, and only for events that have a timestamp.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/cm-olm-sas.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/src/cm-olm-sas.c b/src/cm-olm-sas.c
+index 5f36442..d5d2aa3 100644
+--- a/src/cm-olm-sas.c
++++ b/src/cm-olm-sas.c
+@@ -573,14 +573,19 @@ cm_olm_sas_set_key_verification (CmOlmSas            *self,
+   self->their_user_id = g_strdup (cm_event_get_sender_id (CM_EVENT (event)));
+   self->their_device_id = g_strdup (cm_event_get_sender_device_id (CM_EVENT (event)));
+ 
+-  minutes = (time (NULL) - cm_event_get_time_stamp (CM_EVENT (event)) / 1000) % 60;
+-
+   if (type == CM_M_KEY_VERIFICATION_START)
+     cm_olm_sas_parse_verification_start (self, CM_EVENT (event));
+ 
+   if (self->cancel_code)
+     return;
+ 
++  /* Only requests tell when they were made */
++  if (type != CM_M_KEY_VERIFICATION_REQUEST ||
++      cm_event_get_time_stamp (CM_EVENT (event)) <= 0)
++    return;
++
++  minutes = (time (NULL) - cm_event_get_time_stamp (CM_EVENT (event)) / 1000) / 60;
++
+   /* Cancel if request is 10+ minutes from the past or 5+ minutes from the future */
+   if (minutes < -5 || minutes > 10)
+     self->cancel_code = g_strdup ("m.timeout");
+-- 
+2.55.0
+

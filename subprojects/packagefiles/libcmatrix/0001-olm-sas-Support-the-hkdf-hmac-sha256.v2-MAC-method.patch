@@ -1,0 +1,116 @@
+From 5571d4cbae308444715f13241f811451b60115a5 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 01:16:58 +0200
+Subject: [PATCH 1/6] olm-sas: Support the hkdf-hmac-sha256.v2 MAC method
+
+The MAC method "hkdf-hmac-sha256" is defined by what libolm did by
+mistake: it encodes the MAC to base64 the wrong way. Matrix replaced
+it with "hkdf-hmac-sha256.v2" in version 1.7 of the specification,
+and current clients offer only that one. Their verification requests
+were cancelled as "m.unknown_method".
+
+Use the second version if the other side offers it and the first one
+only if it doesn't. This needs libolm 3.2.14.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ meson.build      |  2 +-
+ src/cm-olm-sas.c | 35 ++++++++++++++++++++++++++++++-----
+ 2 files changed, 31 insertions(+), 6 deletions(-)
+
+diff --git a/meson.build b/meson.build
+index 9a9c1e5..b461303 100644
+--- a/meson.build
++++ b/meson.build
+@@ -95,7 +95,7 @@ install_lib = not meson.is_subproject()
+ root_inc = include_directories('.')
+ src_inc = include_directories('src')
+ 
+-libolm_dep = dependency('olm', version: '>= 3.2.11')
++libolm_dep = dependency('olm', version: '>= 3.2.14')
+ gio_dep = dependency('gio-2.0', version: '>= 2.80')
+ soup_dep = dependency('libsoup-3.0', version: '>= 3.4.4')
+ json_glib_dep = dependency('json-glib-1.0', version: '>= 1.8.0')
+diff --git a/src/cm-olm-sas.c b/src/cm-olm-sas.c
+index 877564f..cbc1fca 100644
+--- a/src/cm-olm-sas.c
++++ b/src/cm-olm-sas.c
+@@ -129,8 +129,13 @@ struct _CmOlmSas
+   guint16   *sas_decimals;
+ 
+   gboolean   verified;
++  /* Whether to use "hkdf-hmac-sha256.v2" instead of "hkdf-hmac-sha256" */
++  gboolean   mac_v2;
+ };
+ 
++#define MAC_METHOD_V1 "hkdf-hmac-sha256"
++#define MAC_METHOD_V2 "hkdf-hmac-sha256.v2"
++
+ G_DEFINE_TYPE (CmOlmSas, cm_olm_sas, G_TYPE_OBJECT)
+ 
+ static char *
+@@ -146,8 +151,16 @@ calculate_mac (CmOlmSas   *self,
+ 
+   len = olm_sas_mac_length (self->olm_sas);
+   mac = g_malloc (len + 1);
+-  olm_sas_calculate_mac (self->olm_sas, input, strlen (input),
+-                         info, info_len, mac, len);
++
++  /* The first version of the method is what libolm did by mistake: it
++   * encodes the MAC to base64 the wrong way.  Others can't or don't
++   * want to do that anymore. */
++  if (self->mac_v2)
++    olm_sas_calculate_mac_fixed_base64 (self->olm_sas, input, strlen (input),
++                                        info, info_len, mac, len);
++  else
++    olm_sas_calculate_mac (self->olm_sas, input, strlen (input),
++                           info, info_len, mac, len);
+   mac[len] = '\0';
+ 
+   return mac;
+@@ -395,6 +408,7 @@ cm_olm_sas_parse_verification_start (CmOlmSas *self,
+ {
+   g_autoptr(JsonObject) root = NULL;
+   JsonObject *content;
++  gboolean has_mac_v1, has_mac_v2;
+ 
+   g_assert (CM_IS_OLM_SAS (self));
+   g_assert (CM_IS_EVENT (event));
+@@ -402,12 +416,22 @@ cm_olm_sas_parse_verification_start (CmOlmSas *self,
+   root = cm_event_get_json (event);
+   content = cm_utils_json_object_get_object (root, "content");
+ 
++  has_mac_v1 = cm_olm_array_has_string (content, "message_authentication_codes", MAC_METHOD_V1);
++  has_mac_v2 = cm_olm_array_has_string (content, "message_authentication_codes", MAC_METHOD_V2);
++
+   if (g_strcmp0 (cm_utils_json_object_get_string (content, "method"), "m.sas.v1") != 0 ||
+       !cm_olm_array_has_string (content, "key_agreement_protocols", "curve25519-hkdf-sha256") ||
+       !cm_olm_array_has_string (content, "hashes", "sha256") ||
+-      !cm_olm_array_has_string (content, "message_authentication_codes", "hkdf-hmac-sha256") ||
++      (!has_mac_v1 && !has_mac_v2) ||
+       !cm_olm_array_has_string (content, "short_authentication_string", "decimal"))
+-    self->cancel_code = g_strdup ("m.unknown_method");
++    {
++      if (!self->cancel_code)
++        self->cancel_code = g_strdup ("m.unknown_method");
++      return;
++    }
++
++  /* The second version is the one to use if both sides know it */
++  self->mac_v2 = has_mac_v2;
+ }
+ 
+ static void
+@@ -749,7 +773,8 @@ cm_olm_sas_get_accept_event (CmOlmSas *self)
+   json_object_set_string_member (child, "method", "m.sas.v1");
+   json_object_set_string_member (child, "key_agreement_protocol", "curve25519-hkdf-sha256");
+   json_object_set_string_member (child, "commitment", self->commitment_str->str);
+-  json_object_set_string_member (child, "message_authentication_code", "hkdf-hmac-sha256");
++  json_object_set_string_member (child, "message_authentication_code",
++                                 self->mac_v2 ? MAC_METHOD_V2 : MAC_METHOD_V1);
+ 
+   array = json_array_new ();
+   json_array_add_string_element (array, "emoji");
+-- 
+2.55.0
+

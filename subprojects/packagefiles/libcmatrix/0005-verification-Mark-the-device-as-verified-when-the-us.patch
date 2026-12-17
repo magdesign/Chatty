@@ -1,0 +1,91 @@
+From e80453cffba38c068e958073fcf70f568fade839 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 01:26:21 +0200
+Subject: [PATCH 5/6] verification: Mark the device as verified when the user
+ confirmed
+
+The other device was marked as verified as soon as its MAC arrived
+and was valid, whether or not the user had compared the short
+authentication strings yet. If the user then said that they don't
+match, the device stayed marked until the client was restarted. And
+if the MAC arrived before the user confirmed, the device wasn't
+saved as verified at all.
+
+Mark and save it when the verification is done: the MAC of the other
+device is valid and ours was sent, which is what the user confirms.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/cm-client.c                    |  7 +------
+ src/cm-olm-sas.c                   |  2 +-
+ src/events/cm-verification-event.c | 13 +++++++++++++
+ 3 files changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/src/cm-client.c b/src/cm-client.c
+index 4926d78..2ed026f 100644
+--- a/src/cm-client.c
++++ b/src/cm-client.c
+@@ -2378,13 +2378,8 @@ handle_to_device (CmClient   *self,
+             }
+ 
+           if (g_object_get_data (G_OBJECT (key_event), "mac") &&
+-              g_object_get_data (G_OBJECT (key_event), "mac-sent")) {
+-            CmDevice *device;
+-
+-            device = cm_olm_sas_get_device (olm_sas);
+-            cm_db_update_device (self->cm_db, self, cm_event_get_sender (key_event), device);
++              g_object_get_data (G_OBJECT (key_event), "mac-sent"))
+             cm_verification_event_done_async (CM_VERIFICATION_EVENT (key_event), NULL, NULL, NULL);
+-          }
+         }
+     }
+ }
+diff --git a/src/cm-olm-sas.c b/src/cm-olm-sas.c
+index d5d2aa3..4dd9766 100644
+--- a/src/cm-olm-sas.c
++++ b/src/cm-olm-sas.c
+@@ -547,9 +547,9 @@ cm_olm_sas_parse_verification_mac (CmOlmSas *self,
+           return;
+         }
+ 
++      /* The device is marked as verified when the user confirmed as well */
+       self->verified = TRUE;
+       self->their_device = g_object_ref (device);
+-      cm_device_set_verified (device, TRUE);
+     }
+ }
+ 
+diff --git a/src/events/cm-verification-event.c b/src/events/cm-verification-event.c
+index 6d1e54a..f3b3b5b 100644
+--- a/src/events/cm-verification-event.c
++++ b/src/events/cm-verification-event.c
+@@ -12,6 +12,8 @@
+ #include "cm-config.h"
+ 
+ #include "cm-client-private.h"
++#include "cm-db-private.h"
++#include "cm-device-private.h"
+ #include "cm-olm-sas-private.h"
+ #include "cm-utils-private.h"
+ #include "users/cm-user-list-private.h"
+@@ -578,6 +580,17 @@ cm_verification_event_done_async (CmVerificationEvent *self,
+   olm_sas = g_object_get_data (G_OBJECT (self), "olm-sas");
+   g_return_if_fail (CM_IS_OLM_SAS (olm_sas));
+ 
++  /* We are done when their MAC is valid and the user confirmed that the
++   * short authentication strings match, which is when our MAC was sent. */
++  if (cm_olm_sas_is_verified (olm_sas) && cm_olm_sas_get_device (olm_sas))
++    {
++      CmDevice *device = cm_olm_sas_get_device (olm_sas);
++
++      cm_device_set_verified (device, TRUE);
++      cm_db_update_device (cm_client_get_db (self->client), self->client,
++                           cm_event_get_sender (CM_EVENT (self)), device);
++    }
++
+   reply_event = cm_olm_sas_get_done_event (olm_sas);
+   root = cm_event_get_json (reply_event);
+ 
+-- 
+2.55.0
+

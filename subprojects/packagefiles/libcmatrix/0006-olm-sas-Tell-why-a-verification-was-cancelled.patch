@@ -1,0 +1,160 @@
+From 91942616c4c33ace1a2e5b17d8066c1071f81817 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 01:32:17 +0200
+Subject: [PATCH 6/6] olm-sas: Tell why a verification was cancelled
+
+Users of the library could tell that the other side cancelled a
+verification, from the "cancel" data of the event, but neither why
+nor that we cancelled it ourselves, e.g. because the keys didn't
+match. All they saw was the event vanishing from the list.
+
+Set the cancellation code as "cancel-code" data of the verification
+event: the one the other side gave or the one we are going to send.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/cm-olm-sas.c | 58 +++++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 48 insertions(+), 10 deletions(-)
+
+diff --git a/src/cm-olm-sas.c b/src/cm-olm-sas.c
+index 4dd9766..6f02192 100644
+--- a/src/cm-olm-sas.c
++++ b/src/cm-olm-sas.c
+@@ -138,6 +138,29 @@ struct _CmOlmSas
+ 
+ G_DEFINE_TYPE (CmOlmSas, cm_olm_sas, G_TYPE_OBJECT)
+ 
++/*
++ * Give up on the verification.  Users of the library find the code as
++ * "cancel-code" data of the verification event: there's no other way to
++ * tell that, and why, a verification ended without success.
++ */
++static void
++cm_olm_sas_set_cancel_code (CmOlmSas   *self,
++                            const char *cancel_code)
++{
++  g_assert (CM_IS_OLM_SAS (self));
++  g_assert (cancel_code && *cancel_code);
++
++  if (self->cancel_code)
++    return;
++
++  self->cancel_code = g_strdup (cancel_code);
++
++  if (self->key_verification &&
++      !g_object_get_data (G_OBJECT (self->key_verification), "cancel-code"))
++    g_object_set_data_full (G_OBJECT (self->key_verification), "cancel-code",
++                            g_strdup (cancel_code), g_free);
++}
++
+ static char *
+ calculate_mac (CmOlmSas   *self,
+                const char *input,
+@@ -426,7 +449,7 @@ cm_olm_sas_parse_verification_start (CmOlmSas *self,
+       !cm_olm_array_has_string (content, "short_authentication_string", "decimal"))
+     {
+       if (!self->cancel_code)
+-        self->cancel_code = g_strdup ("m.unknown_method");
++        cm_olm_sas_set_cancel_code (self, "m.unknown_method");
+       return;
+     }
+ 
+@@ -450,7 +473,7 @@ cm_olm_sas_parse_verification_mac (CmOlmSas *self,
+   if (!g_object_get_data (G_OBJECT (self->key_verification), "key") &&
+       !self->cancel_code)
+     {
+-      self->cancel_code = g_strdup ("m.unexpected_message");
++      cm_olm_sas_set_cancel_code (self, "m.unexpected_message");
+       return;
+     }
+ 
+@@ -463,7 +486,7 @@ cm_olm_sas_parse_verification_mac (CmOlmSas *self,
+ 
+   if (!mac_json)
+     {
+-      self->cancel_code = g_strdup ("m.key_mismatch");
++      cm_olm_sas_set_cancel_code (self, "m.key_mismatch");
+       return;
+     }
+ 
+@@ -480,7 +503,7 @@ cm_olm_sas_parse_verification_mac (CmOlmSas *self,
+ 
+   if (!key_ids->len)
+     {
+-      self->cancel_code = g_strdup ("m.key_mismatch");
++      cm_olm_sas_set_cancel_code (self, "m.key_mismatch");
+       return;
+     }
+ 
+@@ -500,7 +523,7 @@ cm_olm_sas_parse_verification_mac (CmOlmSas *self,
+   if (g_strcmp0 (mac, cm_utils_json_object_get_string (content, "keys")) != 0)
+     {
+       g_debug ("(%p) key mismatch, mac != keys", self);
+-      self->cancel_code = g_strdup ("m.key_mismatch");
++      cm_olm_sas_set_cancel_code (self, "m.key_mismatch");
+       return;
+     }
+ 
+@@ -516,7 +539,7 @@ cm_olm_sas_parse_verification_mac (CmOlmSas *self,
+       if (g_strcmp0 (strv[0], "ed25519") != 0)
+         {
+           g_debug ("(%p) key mismatch, '%s' is not ed25519", self, strv[0]);
+-          self->cancel_code = g_strdup ("m.key_mismatch");
++          cm_olm_sas_set_cancel_code (self, "m.key_mismatch");
+           return;
+         }
+ 
+@@ -529,7 +552,7 @@ cm_olm_sas_parse_verification_mac (CmOlmSas *self,
+ 
+       if (!device || !key_mac || !cm_device_get_ed_key (device))
+         {
+-          self->cancel_code = g_strdup ("m.key_mismatch");
++          cm_olm_sas_set_cancel_code (self, "m.key_mismatch");
+           return;
+         }
+ 
+@@ -543,7 +566,7 @@ cm_olm_sas_parse_verification_mac (CmOlmSas *self,
+       /* Currently we handle only one device */
+       if (g_strcmp0 (key_mac, mac) != 0)
+         {
+-          self->cancel_code = g_strdup ("m.key_mismatch");
++          cm_olm_sas_set_cancel_code (self, "m.key_mismatch");
+           return;
+         }
+ 
+@@ -588,7 +611,7 @@ cm_olm_sas_set_key_verification (CmOlmSas            *self,
+ 
+   /* Cancel if request is 10+ minutes from the past or 5+ minutes from the future */
+   if (minutes < -5 || minutes > 10)
+-    self->cancel_code = g_strdup ("m.timeout");
++    cm_olm_sas_set_cancel_code (self, "m.timeout");
+ }
+ 
+ gboolean
+@@ -654,7 +677,22 @@ cm_olm_sas_matches_event (CmOlmSas            *self,
+     cm_olm_sas_parse_verification_mac (self, CM_EVENT (event));
+ 
+   if (type == CM_M_KEY_VERIFICATION_CANCEL && !self->cancel_code)
+-    self->cancel_code = g_strdup ("m.timeout");
++    {
++      g_autoptr(JsonObject) root = NULL;
++      const char *their_code;
++      JsonObject *content;
++
++      /* Keep the code the other side gave */
++      root = cm_event_get_json (CM_EVENT (event));
++      content = cm_utils_json_object_get_object (root, "content");
++      their_code = cm_utils_json_object_get_string (content, "code");
++
++      if (!their_code || !*their_code)
++        their_code = "m.user";
++
++      g_object_set_data_full (obj, "cancel-code", g_strdup (their_code), g_free);
++      cm_olm_sas_set_cancel_code (self, "m.timeout");
++    }
+ 
+   /* generate emojis */
+   if (type == CM_M_KEY_VERIFICATION_KEY)
+-- 
+2.55.0
+
