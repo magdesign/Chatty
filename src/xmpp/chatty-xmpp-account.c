@@ -209,6 +209,119 @@ xmpp_account_contact_request_cb (ChattyXmppAccount *self,
 }
 
 static void
+xmpp_account_accept_invitation_cb (GObject      *object,
+                                   GAsyncResult *result,
+                                   gpointer      user_data)
+{
+  g_autoptr(ChattyXmppAccount) self = user_data;
+  g_autoptr(ChattyDinoConversation) conversation = NULL;
+  g_autoptr(GError) error = NULL;
+  g_autofree char *chat_id = NULL;
+  GtkWindow *window = NULL;
+  GApplication *app;
+  ChattyChat *chat;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  conversation = chatty_dino_account_accept_invitation_finish (CHATTY_DINO_ACCOUNT (object),
+                                                              result, &error);
+
+  if (conversation) {
+    /* The conversation is in our chat list by now */
+    chat_id = chatty_dino_conversation_get_jid (conversation);
+    chat = chatty_xmpp_account_find_chat (self, chat_id);
+
+    if (chat)
+      chatty_manager_open_chat (chatty_manager_get_default (), chat);
+    return;
+  }
+
+  g_warning ("Failed to join group chat: %s", error->message);
+
+  app = g_application_get_default ();
+  if (GTK_IS_APPLICATION (app))
+    window = gtk_application_get_active_window (GTK_APPLICATION (app));
+
+  if (window) {
+    AdwDialog *dialog;
+
+    dialog = adw_alert_dialog_new (_("Failed to Join Group Chat"), error->message);
+    adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
+    adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
+    adw_dialog_present (dialog, GTK_WIDGET (window));
+  }
+}
+
+static void
+xmpp_account_invitation_response_cb (AdwAlertDialog *dialog,
+                                     const char     *response,
+                                     gpointer        user_data)
+{
+  ChattyXmppAccount *self = user_data;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  if (g_strcmp0 (response, "join") != 0)
+    return;
+
+  chatty_dino_account_accept_invitation (self->dino_account,
+                                         g_object_get_data (G_OBJECT (dialog), "room"),
+                                         xmpp_account_accept_invitation_cb,
+                                         g_object_ref (self));
+}
+
+static void
+xmpp_account_invitation_cb (ChattyXmppAccount *self,
+                            const char        *room,
+                            const char        *inviter,
+                            const char        *reason)
+{
+  g_autoptr(GString) body = NULL;
+  AdwDialog *dialog;
+  GtkWindow *window;
+  GApplication *app;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+  g_assert (room && *room);
+  g_assert (inviter && *inviter);
+
+  app = g_application_get_default ();
+  window = GTK_IS_APPLICATION (app) ? gtk_application_get_active_window (GTK_APPLICATION (app)) : NULL;
+
+  /* Nobody to ask: whoever invited can do so again */
+  if (!window)
+    return;
+
+  CHATTY_DEBUG (room, "Invitation from %s to", inviter);
+
+  body = g_string_new (NULL);
+  /* TRANSLATORS: The first %s is the XMPP address of somebody else, the second
+   * %s is the address of the user's account, the third %s is the address of
+   * a group chat */
+  g_string_append_printf (body, _("%s invites you (%s) to the group chat %s."),
+                          inviter, self->username, room);
+  if (reason && *reason)
+    g_string_append_printf (body, "\n\n“%s”", reason);
+
+  /* The text comes from somebody else and is shown as it is, not as markup */
+  dialog = adw_alert_dialog_new (_("Group Chat Invitation"), body->str);
+  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
+                                  "ignore", _("_Ignore"),
+                                  "join", _("_Join"),
+                                  NULL);
+  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "join", ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "ignore");
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "ignore");
+
+  g_object_set_data_full (G_OBJECT (dialog), "room", g_strdup (room), g_free);
+  g_signal_connect_object (dialog, "response",
+                           G_CALLBACK (xmpp_account_invitation_response_cb),
+                           self, 0);
+
+  adw_dialog_present (dialog, GTK_WIDGET (window));
+}
+
+static void
 xmpp_account_state_changed_cb (ChattyXmppAccount *self)
 {
   g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
@@ -737,6 +850,9 @@ chatty_xmpp_account_new (ChattyDinoAccount *dino_account)
                            self, G_CONNECT_SWAPPED);
   g_signal_connect_object (dino_account, "notify::enabled",
                            G_CALLBACK (xmpp_account_enabled_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (dino_account, "invitation",
+                           G_CALLBACK (xmpp_account_invitation_cb),
                            self, G_CONNECT_SWAPPED);
   g_signal_connect_object (dino_account, "contact-request",
                            G_CALLBACK (xmpp_account_contact_request_cb),
