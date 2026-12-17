@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="ChattyXmppChatInfo" parent="ChattyChatInfo">
+
+    <child>
+      <object class="AdwPreferencesGroup">
+        <child>
+          <object class="ChattyAvatar" id="avatar">
+            <property name="valign">center</property>
+            <property name="halign">center</property>
+            <property name="size">96</property>
+          </object>
+        </child>
+      </object>
+    </child>
+
+    <child>
+      <object class="AdwPreferencesGroup">
+        <child>
+          <object class="AdwActionRow" id="name_row">
+            <property name="title" translatable="yes">Name</property>
+          </object>
+        </child>
+        <child>
+          <object class="AdwActionRow" id="address_row">
+            <property name="title" translatable="yes">XMPP ID</property>
+            <property name="subtitle-selectable">1</property>
+          </object>
+        </child>
+        <child>
+          <object class="AdwActionRow" id="account_row">
+            <property name="title" translatable="yes">Account</property>
+          </object>
+        </child>
+      </object>
+    </child>
+
+    <child>
+      <object class="AdwPreferencesGroup">
+        <child>
+          <object class="AdwSwitchRow" id="encryption_row">
+            <property name="title" translatable="yes">Encryption</property>
+            <signal name="notify::active" handler="xmpp_chat_info_encryption_row_changed_cb" swapped="yes"/>
+          </object>
+        </child>
+      </object>
+    </child>
+
+    <child>
+      <object class="AdwPreferencesGroup" id="key_group">
+        <property name="visible">0</property>
+        <property name="title" translatable="yes">Fingerprints</property>
+        <property name="description" translatable="yes">Compare them with the ones your contact sees to make sure nobody else can read the messages</property>
+        <child>
+          <object class="GtkListBox" id="key_list">
+            <property name="selection-mode">none</property>
+            <style>
+              <class name="content"/>
+            </style>
+          </object>
+        </child>
+      </object>
+    </child>
+
+  </template>
+</interface>

@@ -30,6 +30,7 @@
     <file preprocess="xml-stripblanks">ui/chatty-info-dialog.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-ma-account-details.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-xmpp-account-details.ui</file>
+    <file preprocess="xml-stripblanks">ui/chatty-xmpp-chat-info.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-settings-dialog.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-dialog-new-chat.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-dialog-join-muc.ui</file>

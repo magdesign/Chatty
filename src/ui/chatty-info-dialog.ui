@@ -79,6 +79,9 @@
                     <child>
                       <object class="ChattyMmChatInfo" id="mm_chat_info"/>
                     </child>
+                    <child>
+                      <object class="ChattyXmppChatInfo" id="xmpp_chat_info"/>
+                    </child>
                   </object>
                 </child>
 

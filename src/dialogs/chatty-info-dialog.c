@@ -19,6 +19,8 @@
 #include "chatty-utils.h"
 #include "chatty-ma-chat-info.h"
 #include "chatty-mm-chat-info.h"
+#include "chatty-xmpp-chat.h"
+#include "chatty-xmpp-chat-info.h"
 #include "chatty-info-dialog.h"
 
 struct _ChattyInfoDialog
@@ -30,6 +32,7 @@ struct _ChattyInfoDialog
   GtkWidget      *header_bar;
   GtkWidget      *ma_chat_info;
   GtkWidget      *mm_chat_info;
+  GtkWidget      *xmpp_chat_info;
   GtkWidget      *invite_page;
 
   GtkWidget      *cancel_button;
@@ -164,6 +167,7 @@ chatty_info_dialog_class_init (ChattyInfoDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyInfoDialog, header_bar);
   gtk_widget_class_bind_template_child (widget_class, ChattyInfoDialog, ma_chat_info);
   gtk_widget_class_bind_template_child (widget_class, ChattyInfoDialog, mm_chat_info);
+  gtk_widget_class_bind_template_child (widget_class, ChattyInfoDialog, xmpp_chat_info);
   gtk_widget_class_bind_template_child (widget_class, ChattyInfoDialog, invite_page);
 
   gtk_widget_class_bind_template_child (widget_class, ChattyInfoDialog, cancel_button);
@@ -183,6 +187,7 @@ chatty_info_dialog_class_init (ChattyInfoDialogClass *klass)
 
   g_type_ensure (CHATTY_TYPE_MA_CHAT_INFO);
   g_type_ensure (CHATTY_TYPE_MM_CHAT_INFO);
+  g_type_ensure (CHATTY_TYPE_XMPP_CHAT_INFO);
 }
 
 static void
@@ -217,9 +222,11 @@ chatty_info_dialog_set_chat (ChattyInfoDialog *self,
   if (CHATTY_IS_MA_CHAT (chat)) {
     chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->ma_chat_info), chat);
     chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->mm_chat_info), NULL);
+    chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->xmpp_chat_info), NULL);
     gtk_stack_set_visible_child (GTK_STACK (self->chat_type_stack), self->ma_chat_info);
   } else if (CHATTY_IS_MM_CHAT (chat)) {
     chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->ma_chat_info), NULL);
+    chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->xmpp_chat_info), NULL);
     chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->mm_chat_info), chat);
     if (!chatty_chat_is_im (chat)) {
       gtk_widget_set_visible (self->cancel_button, TRUE);
@@ -227,9 +234,15 @@ chatty_info_dialog_set_chat (ChattyInfoDialog *self,
       adw_header_bar_set_show_end_title_buttons (ADW_HEADER_BAR (self->header_bar), FALSE);
     }
     gtk_stack_set_visible_child (GTK_STACK (self->chat_type_stack), self->mm_chat_info);
+  } else if (CHATTY_IS_XMPP_CHAT (chat)) {
+    chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->ma_chat_info), NULL);
+    chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->mm_chat_info), NULL);
+    chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->xmpp_chat_info), chat);
+    gtk_stack_set_visible_child (GTK_STACK (self->chat_type_stack), self->xmpp_chat_info);
   } else {
     chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->ma_chat_info), NULL);
     chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->mm_chat_info), NULL);
+    chatty_chat_info_set_item (CHATTY_CHAT_INFO (self->xmpp_chat_info), NULL);
   }
 
   if (chatty_item_get_protocols (CHATTY_ITEM (chat)) == CHATTY_PROTOCOL_XMPP &&

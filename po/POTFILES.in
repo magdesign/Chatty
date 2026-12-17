@@ -53,6 +53,8 @@ src/dialogs/chatty-ma-account-details.c
 src/dialogs/chatty-ma-account-details.h
 src/dialogs/chatty-xmpp-account-details.c
 src/dialogs/chatty-xmpp-account-details.h
+src/dialogs/chatty-xmpp-chat-info.c
+src/dialogs/chatty-xmpp-chat-info.h
 src/dialogs/chatty-settings-dialog.c
 src/dialogs/chatty-settings-dialog.h
 src/main.c
@@ -87,6 +89,7 @@ src/ui/chatty-side-bar.ui
 src/ui/chatty-verification-page.ui
 src/ui/chatty-window.ui
 src/ui/chatty-xmpp-account-details.ui
+src/ui/chatty-xmpp-chat-info.ui
 src/ui/help-overlay.ui
 src/xmpp/chatty-dino-account.vala
 src/xmpp/chatty-dino-conversation.vala

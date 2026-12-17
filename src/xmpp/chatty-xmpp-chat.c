@@ -12,6 +12,7 @@
 #endif
 
 #include <glib/gi18n.h>
+#include <gtk/gtk.h>
 
 #include "chatty-application.h"
 #include "chatty-xmpp-buddy.h"
@@ -681,6 +682,55 @@ chatty_xmpp_chat_matches_id (ChattyXmppChat *self,
   g_return_val_if_fail (CHATTY_IS_XMPP_CHAT (self), FALSE);
 
   return g_strcmp0 (self->chat_id, chat_id) == 0;
+}
+
+/**
+ * chatty_xmpp_chat_get_fingerprints:
+ * @self: A #ChattyXmppChat
+ *
+ * Get the OMEMO fingerprints of the devices the contact
+ * currently uses.  The items are #GtkStringObject with the
+ * device id set as "device-id" data, like #ChattyFpRow
+ * wants them.
+ *
+ * Returns: (transfer full): A #GListModel
+ */
+GListModel *
+chatty_xmpp_chat_get_fingerprints (ChattyXmppChat *self)
+{
+  g_autoptr(GListStore) devices = NULL;
+  ChattyDinoAccount *dino_account;
+  GListStore *fingerprints;
+  guint n_items;
+
+  g_return_val_if_fail (CHATTY_IS_XMPP_CHAT (self), NULL);
+
+  fingerprints = g_list_store_new (GTK_TYPE_STRING_OBJECT);
+  dino_account = chatty_dino_conversation_get_account (self->conversation);
+
+  if (!dino_account)
+    return G_LIST_MODEL (fingerprints);
+
+  devices = chatty_dino_account_get_omemo_devices (dino_account, self->chat_id);
+  n_items = g_list_model_get_n_items (G_LIST_MODEL (devices));
+
+  for (guint i = 0; i < n_items; i++) {
+    g_autoptr(ChattyDinoOmemoDevice) device = NULL;
+    g_autoptr(GtkStringObject) fingerprint = NULL;
+
+    device = g_list_model_get_item (G_LIST_MODEL (devices), i);
+
+    if (!chatty_dino_omemo_device_get_active (device))
+      continue;
+
+    fingerprint = gtk_string_object_new (chatty_dino_omemo_device_get_fingerprint (device));
+    g_object_set_data_full (G_OBJECT (fingerprint), "device-id",
+                            g_strdup_printf ("%d", chatty_dino_omemo_device_get_device_id (device)),
+                            g_free);
+    g_list_store_append (fingerprints, fingerprint);
+  }
+
+  return G_LIST_MODEL (fingerprints);
 }
 
 /**

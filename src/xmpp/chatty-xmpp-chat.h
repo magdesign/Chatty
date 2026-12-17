@@ -24,6 +24,7 @@ ChattyXmppChat         *chatty_xmpp_chat_new              (ChattyAccount        
 ChattyDinoConversation *chatty_xmpp_chat_get_conversation (ChattyXmppChat         *self);
 gboolean                chatty_xmpp_chat_matches_id       (ChattyXmppChat         *self,
                                                            const char             *chat_id);
+GListModel             *chatty_xmpp_chat_get_fingerprints (ChattyXmppChat         *self);
 void                    chatty_xmpp_chat_delete           (ChattyXmppChat         *self);
 
 G_END_DECLS
