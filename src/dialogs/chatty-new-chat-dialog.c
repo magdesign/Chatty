@@ -23,6 +23,7 @@
 #include "chatty-list-row.h"
 #include "chatty-mm-account.h"
 #include "chatty-ma-account.h"
+#include "chatty-xmpp-account.h"
 #include "chatty-log.h"
 #include "chatty-utils.h"
 #include "chatty-new-chat-dialog.h"
@@ -323,12 +324,46 @@ account_list_row_activated_cb (ChattyNewChatDialog *self,
 }
 
 static void
+new_chat_dialog_start_chat_cb (GObject      *object,
+                               GAsyncResult *result,
+                               gpointer      user_data)
+{
+  g_autoptr(GError) error = NULL;
+
+  if (!chatty_account_start_direct_chat_finish (CHATTY_ACCOUNT (object), result, &error))
+    g_warning ("Failed to start chat: %s", error->message);
+}
+
+static void
 new_chat_dialog_apply_button_clicked_cb (ChattyNewChatDialog *self)
 {
   g_assert (CHATTY_IS_NEW_CHAT_DIALOG (self));
 
   if (gtk_stack_get_visible_child (GTK_STACK (self->main_stack)) == self->add_contact_view) {
-    gtk_widget_set_visible (GTK_WIDGET (self), FALSE);
+    GPtrArray *buddies;
+    const char *who, *alias;
+
+    if (!gtk_widget_get_sensitive (self->apply_button))
+      return;
+
+    who = gtk_editable_get_text (GTK_EDITABLE (self->contact_name_entry));
+    alias = gtk_editable_get_text (GTK_EDITABLE (self->contact_alias_entry));
+
+    if (CHATTY_IS_XMPP_ACCOUNT (self->selected_account)) {
+      g_autoptr(GError) error = NULL;
+
+      /* The chat works without the contact being in the contact list */
+      if (!chatty_xmpp_account_add_contact (CHATTY_XMPP_ACCOUNT (self->selected_account),
+                                            who, alias, &error))
+        g_warning ("Failed to add contact: %s", error->message);
+    }
+
+    buddies = g_ptr_array_new_full (1, g_free);
+    g_ptr_array_add (buddies, g_strdup (who));
+    chatty_account_start_direct_chat_async (self->selected_account, buddies,
+                                            new_chat_dialog_start_chat_cb, NULL);
+
+    adw_dialog_close (ADW_DIALOG (self));
   } else if (gtk_stack_get_visible_child (GTK_STACK (self->main_stack)) == self->contact_list_view) {
     GListModel *model;
 
