@@ -17,7 +17,6 @@
 
 #include "chatty-avatar.h"
 #include "chatty-enums.h"
-#include "chatty-purple.h"
 #include "chatty-file.h"
 #include "chatty-file-item.h"
 #include "chatty-clock.h"
@@ -118,29 +117,6 @@ text_item_linkify (const char *message)
   }
 
   return g_string_free (str, FALSE);
-}
-
-static gchar *
-chatty_msg_list_escape_message (const char *message)
-{
-#ifdef PURPLE_ENABLED
-  g_autofree char *nl_2_br = NULL;
-  g_autofree char *striped = NULL;
-  g_autofree char *escaped = NULL;
-  g_autofree char *linkified = NULL;
-  char *result;
-
-  nl_2_br = purple_strdup_withhtml (message);
-  striped = purple_markup_strip_html (nl_2_br);
-  escaped = purple_markup_escape_text (striped, -1);
-  linkified = purple_markup_linkify (escaped);
-  // convert all tags to lowercase for GtkLabel markup parser
-  purple_markup_html_to_xhtml (linkified, &result, NULL);
-
-  return result;
-#endif
-
-  return g_strdup ("");
 }
 
 static void
@@ -545,34 +521,26 @@ chatty_message_row_new (ChattyMessage  *message,
   gtk_widget_set_visible (self->message_title, subject && *subject);
   gtk_widget_set_visible (self->message_body, text && *text);
 
-  if (protocol == CHATTY_PROTOCOL_XMPP ||
-      protocol == CHATTY_PROTOCOL_TELEGRAM) {
+  if (subject && *subject) {
     g_autofree char *content = NULL;
 
-    content = chatty_msg_list_escape_message (text);
-    gtk_label_set_markup (GTK_LABEL (self->message_body), content);
-  } else {
-    if (subject && *subject) {
-      g_autofree char *content = NULL;
+    content = text_item_linkify (subject);
 
-      content = text_item_linkify (subject);
+    if (content && *content)
+      gtk_label_set_markup (GTK_LABEL (self->message_title), content);
+    else
+      gtk_label_set_text (GTK_LABEL (self->message_title), subject);
+  }
 
-      if (content && *content)
-        gtk_label_set_markup (GTK_LABEL (self->message_title), content);
-      else
-        gtk_label_set_text (GTK_LABEL (self->message_title), subject);
-    }
+  if (text && *text) {
+    g_autofree char *content = NULL;
 
-    if (text && *text) {
-      g_autofree char *content = NULL;
+    content = text_item_linkify (text);
 
-      content = text_item_linkify (text);
-
-      if (content && *content)
-        gtk_label_set_markup (GTK_LABEL (self->message_body), content);
-      else
-        gtk_label_set_text (GTK_LABEL (self->message_body), text);
-    }
+    if (content && *content)
+      gtk_label_set_markup (GTK_LABEL (self->message_body), content);
+    else
+      gtk_label_set_text (GTK_LABEL (self->message_body), text);
   }
 
   if (((text && *text) || (subject && *subject)) &&
