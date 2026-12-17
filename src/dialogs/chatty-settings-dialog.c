@@ -42,6 +42,8 @@
 #include "chatty-settings.h"
 #include "chatty-phone-utils.h"
 #include "chatty-ma-account-details.h"
+#include "chatty-xmpp-account.h"
+#include "chatty-xmpp-account-details.h"
 #include "chatty-settings-dialog.h"
 #include "chatty-log.h"
 #include "chatty-pgp.h"
@@ -86,6 +88,7 @@ struct _ChattySettingsDialog
 
   GtkWidget      *account_details_stack;
   GtkWidget      *ma_account_details;
+  GtkWidget      *xmpp_account_details;
 
   GtkWidget      *protocol_list_group;
   GtkWidget      *protocol_list;
@@ -331,6 +334,29 @@ chatty_settings_save_matrix (ChattySettingsDialog *self,
 }
 
 static void
+settings_add_xmpp_account_cb (GObject      *object,
+                              GAsyncResult *result,
+                              gpointer      user_data)
+{
+  g_autoptr(ChattySettingsDialog) self = user_data;
+  g_autoptr(ChattyAccount) account = NULL;
+  g_autoptr(GError) error = NULL;
+
+  g_assert (CHATTY_IS_SETTINGS_DIALOG (self));
+
+  account = chatty_manager_add_xmpp_account_finish (CHATTY_MANAGER (object), result, &error);
+  settings_dialog_set_save_state (self, FALSE);
+
+  if (error) {
+    settings_dialog_show_save_error (error);
+  } else {
+    gtk_widget_set_visible (self->add_button, FALSE);
+    gtk_widget_set_visible (self->back_button, FALSE);
+    gtk_stack_set_visible_child_name (GTK_STACK (self->main_stack), "main-settings");
+  }
+}
+
+static void
 chatty_settings_add_clicked_cb (ChattySettingsDialog *self)
 {
   const char *user_id, *password;
@@ -343,6 +369,12 @@ chatty_settings_add_clicked_cb (ChattySettingsDialog *self)
   if (gtk_check_button_get_active (GTK_CHECK_BUTTON (self->matrix_radio_button))) {
     settings_check_librem_one (self);
     chatty_settings_save_matrix (self, user_id, password);
+  } else {
+    settings_dialog_set_save_state (self, TRUE);
+    chatty_manager_add_xmpp_account_async (chatty_manager_get_default (),
+                                           user_id, password, NULL,
+                                           settings_add_xmpp_account_cb,
+                                           g_object_ref (self));
   }
 }
 
@@ -354,6 +386,15 @@ settings_account_save_cb (GObject      *object,
   g_autoptr(ChattySettingsDialog) self = user_data;
 
   g_assert (CHATTY_IS_SETTINGS_DIALOG (self));
+
+  if (CHATTY_IS_XMPP_ACCOUNT_DETAILS (object)) {
+    g_autoptr(GError) error = NULL;
+
+    chatty_xmpp_account_details_save_finish (CHATTY_XMPP_ACCOUNT_DETAILS (object),
+                                             result, &error);
+    if (error)
+      settings_dialog_show_save_error (error);
+  }
 
   g_object_set (self->matrix_spinner, "spinning", FALSE, NULL);
   gtk_widget_set_sensitive (self->account_details_stack, TRUE);
@@ -377,6 +418,9 @@ chatty_settings_save_clicked_cb (ChattySettingsDialog *self)
   if (gtk_stack_get_visible_child (stack) == self->ma_account_details)
     chatty_ma_account_details_save_async (CHATTY_MA_ACCOUNT_DETAILS (self->ma_account_details),
                                           settings_account_save_cb, g_object_ref (self));
+  else if (gtk_stack_get_visible_child (stack) == self->xmpp_account_details)
+    chatty_xmpp_account_details_save_async (CHATTY_XMPP_ACCOUNT_DETAILS (self->xmpp_account_details),
+                                            settings_account_save_cb, g_object_ref (self));
 }
 
 static void
@@ -1184,7 +1228,13 @@ account_list_row_activated_cb (ChattySettingsDialog *self,
       if (CHATTY_IS_MA_ACCOUNT (self->selected_account)) {
         chatty_ma_account_details_set_item (CHATTY_MA_ACCOUNT_DETAILS (self->ma_account_details),
                                             self->selected_account);
+        chatty_xmpp_account_details_set_item (CHATTY_XMPP_ACCOUNT_DETAILS (self->xmpp_account_details), NULL);
         gtk_stack_set_visible_child (GTK_STACK (self->account_details_stack), self->ma_account_details);
+      } else if (CHATTY_IS_XMPP_ACCOUNT (self->selected_account)) {
+        chatty_xmpp_account_details_set_item (CHATTY_XMPP_ACCOUNT_DETAILS (self->xmpp_account_details),
+                                              self->selected_account);
+        chatty_ma_account_details_set_item (CHATTY_MA_ACCOUNT_DETAILS (self->ma_account_details), NULL);
+        gtk_stack_set_visible_child (GTK_STACK (self->account_details_stack), self->xmpp_account_details);
       }
 
       chatty_settings_dialog_update_status (row);
@@ -1584,6 +1634,7 @@ chatty_settings_dialog_class_init (ChattySettingsDialogClass *klass)
 
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, account_details_stack);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, ma_account_details);
+  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, xmpp_account_details);
 
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, protocol_list_group);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, protocol_list);

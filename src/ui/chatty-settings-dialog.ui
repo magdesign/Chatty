@@ -590,6 +590,12 @@
                     <property name="child">
                       <object class="GtkStack" id="account_details_stack">
                         <child>
+                          <object class="ChattyXmppAccountDetails" id="xmpp_account_details">
+                            <signal name="notify::modified" handler="settings_account_details_changed_cb" swapped="yes"/>
+                            <signal name="delete-clicked" handler="settings_delete_account_clicked_cb" swapped="yes"/>
+                          </object>
+                        </child>
+                        <child>
                           <object class="ChattyMaAccountDetails" id="ma_account_details">
                             <signal name="notify::modified" handler="settings_account_details_changed_cb" swapped="yes"/>
                             <signal name="delete-clicked" handler="settings_delete_account_clicked_cb" swapped="yes"/>
@@ -622,7 +628,6 @@
                                     <property name="title" translatable="yes">XMPP</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="xmpp_radio_button">
-                                        <property name="visible">0</property>
                                         <signal name="toggled" handler="settings_protocol_changed_cb" swapped="yes"/>
                                       </object>
                                     </child>
