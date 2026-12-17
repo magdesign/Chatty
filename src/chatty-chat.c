@@ -523,7 +523,7 @@ chatty_chat_get_property (GObject    *object,
       break;
 
     case PROP_CHAT_STATE:
-      g_value_set_boolean (value, chatty_chat_get_chat_state (self));
+      g_value_set_int (value, chatty_chat_get_chat_state (self));
       break;
 
     case PROP_LAST_MESSAGE_TIME:
@@ -636,11 +636,11 @@ chatty_chat_class_init (ChattyChatClass *klass)
                           G_PARAM_READWRITE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
 
   properties[PROP_CHAT_STATE] =
-    g_param_spec_boolean ("chat-state",
-                          "Chat state",
-                          "Whether the chat is having invite state or not",
-                          FALSE,
-                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
+    g_param_spec_int ("chat-state",
+                      "Chat state",
+                      "The ChattyChatState: whether the chat is a verification, an invite, joined or left",
+                      CHATTY_CHAT_UNKNOWN, CHATTY_CHAT_LEFT, CHATTY_CHAT_UNKNOWN,
+                      G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
 
   properties[PROP_BUDDY_TYPING] =
     g_param_spec_boolean ("buddy-typing",
