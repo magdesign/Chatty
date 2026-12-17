@@ -15,6 +15,7 @@
 #include <gtk/gtk.h>
 
 #include "chatty-application.h"
+#include "chatty-file.h"
 #include "chatty-xmpp-buddy.h"
 #include "chatty-xmpp-chat.h"
 #include "chatty-log.h"
@@ -109,6 +110,66 @@ xmpp_chat_get_sender (ChattyXmppChat    *self,
   return CHATTY_ITEM (buddy);
 }
 
+static ChattyFileStatus
+xmpp_chat_get_file_status (ChattyDinoMessage *dino_message)
+{
+  switch (chatty_dino_message_get_file_state (dino_message)) {
+  case CHATTY_DINO_FILE_STATE_COMPLETE:
+    return CHATTY_FILE_DOWNLOADED;
+
+  case CHATTY_DINO_FILE_STATE_TRANSFERRING:
+    return CHATTY_FILE_DOWNLOADING;
+
+  case CHATTY_DINO_FILE_STATE_FAILED:
+    return CHATTY_FILE_ERROR;
+
+  case CHATTY_DINO_FILE_STATE_PENDING:
+  case CHATTY_DINO_FILE_STATE_NONE:
+  default:
+    return CHATTY_FILE_UNKNOWN;
+  }
+}
+
+/*
+ * The file views look files up relative to Chatty's data directory,
+ * where libdino stores the files of XMPP chats as well.
+ */
+static char *
+xmpp_chat_get_file_path (ChattyDinoMessage *dino_message)
+{
+  g_autofree char *path = NULL;
+  g_autofree char *data_dir = NULL;
+
+  path = chatty_dino_message_get_file_path (dino_message);
+
+  if (!path)
+    return NULL;
+
+  data_dir = g_build_filename (g_get_user_data_dir (), "chatty", G_DIR_SEPARATOR_S, NULL);
+
+  if (g_str_has_prefix (path, data_dir))
+    return g_strdup (path + strlen (data_dir));
+
+  g_warning ("File of XMPP chat is outside of the data directory");
+
+  return NULL;
+}
+
+static ChattyMsgType
+xmpp_chat_get_file_type (const char *mime_type)
+{
+  if (mime_type && g_str_has_prefix (mime_type, "image/"))
+    return CHATTY_MESSAGE_IMAGE;
+
+  if (mime_type && g_str_has_prefix (mime_type, "video/"))
+    return CHATTY_MESSAGE_VIDEO;
+
+  if (mime_type && g_str_has_prefix (mime_type, "audio/"))
+    return CHATTY_MESSAGE_AUDIO;
+
+  return CHATTY_MESSAGE_FILE;
+}
+
 static ChattyMessage *
 xmpp_chat_message_new (ChattyXmppChat    *self,
                        ChattyDinoMessage *dino_message)
@@ -116,24 +177,50 @@ xmpp_chat_message_new (ChattyXmppChat    *self,
   ChattyMessage *message;
   ChattyItem *sender = NULL;
   g_autofree char *uid = NULL;
-  gboolean outgoing;
+  g_autofree char *mime_type = NULL;
+  ChattyMsgType type = CHATTY_MESSAGE_TEXT;
+  gboolean outgoing, is_file;
 
   g_assert (CHATTY_IS_XMPP_CHAT (self));
   g_assert (CHATTY_DINO_IS_MESSAGE (dino_message));
 
   outgoing = chatty_dino_message_get_outgoing (dino_message);
+  is_file = chatty_dino_message_get_is_file (dino_message);
   uid = chatty_dino_message_get_uid (dino_message);
 
   if (!outgoing)
     sender = xmpp_chat_get_sender (self, dino_message);
 
+  if (is_file) {
+    mime_type = chatty_dino_message_get_file_mime_type (dino_message);
+    type = xmpp_chat_get_file_type (mime_type);
+  }
+
   message = chatty_message_new (sender,
                                 chatty_dino_message_get_body (dino_message),
                                 uid,
                                 chatty_dino_message_get_time (dino_message),
-                                CHATTY_MESSAGE_TEXT,
+                                type,
                                 outgoing ? CHATTY_DIRECTION_OUT : CHATTY_DIRECTION_IN,
                                 xmpp_chat_get_message_status (dino_message));
+  g_object_set_data_full (G_OBJECT (message), "dino-message",
+                          g_object_ref (dino_message), g_object_unref);
+
+  if (is_file) {
+    g_autofree char *path = NULL;
+    ChattyFile *file;
+
+    path = xmpp_chat_get_file_path (dino_message);
+    file = chatty_file_new_full (chatty_dino_message_get_file_name (dino_message),
+                                 NULL, path,
+                                 mime_type ? mime_type : "application/octet-stream",
+                                 MAX (chatty_dino_message_get_file_size (dino_message), 0),
+                                 MAX (chatty_dino_message_get_file_width (dino_message), 0),
+                                 MAX (chatty_dino_message_get_file_height (dino_message), 0),
+                                 0);
+    chatty_file_set_status (file, xmpp_chat_get_file_status (dino_message));
+    chatty_message_set_files (message, g_list_append (NULL, file));
+  }
 
   /* Sent messages change their state as they are delivered and read */
   if (outgoing)
@@ -142,6 +229,46 @@ xmpp_chat_message_new (ChattyXmppChat    *self,
                              message, G_CONNECT_SWAPPED);
 
   return message;
+}
+
+/* The transfer of a file made progress or the place it's stored at got known */
+static void
+xmpp_chat_file_changed_cb (ChattyXmppChat    *self,
+                           GParamSpec        *pspec,
+                           ChattyDinoMessage *dino_message)
+{
+  GListModel *dino_messages;
+  guint position;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+  g_assert (CHATTY_DINO_IS_MESSAGE (dino_message));
+
+  dino_messages = G_LIST_MODEL (chatty_dino_conversation_get_messages (self->conversation));
+
+  /* Both lists have the messages at the same positions */
+  if (g_list_store_find (G_LIST_STORE (dino_messages), dino_message, &position) &&
+      position < g_list_model_get_n_items (G_LIST_MODEL (self->message_list))) {
+    g_autoptr(ChattyMessage) message = NULL;
+    g_autofree char *path = NULL;
+    GList *files;
+
+    message = g_list_model_get_item (G_LIST_MODEL (self->message_list), position);
+    files = chatty_message_get_files (message);
+    path = xmpp_chat_get_file_path (dino_message);
+
+    if (files && files->data &&
+        g_strcmp0 (chatty_file_get_path (files->data), path) == 0) {
+      chatty_file_set_status (files->data, xmpp_chat_get_file_status (dino_message));
+    } else {
+      /* The path of a file can't be changed, so replace the message */
+      g_autoptr(ChattyMessage) new_message = NULL;
+
+      new_message = xmpp_chat_message_new (self, dino_message);
+      g_list_store_splice (self->message_list, position, 1, (gpointer *)&new_message, 1);
+    }
+
+    g_signal_emit_by_name (self, "changed", 0);
+  }
 }
 
 static void
@@ -165,6 +292,15 @@ xmpp_chat_messages_changed_cb (ChattyXmppChat *self,
 
     dino_message = g_list_model_get_item (model, i);
     g_ptr_array_add (items, xmpp_chat_message_new (self, dino_message));
+
+    if (chatty_dino_message_get_is_file (dino_message)) {
+      g_signal_connect_object (dino_message, "notify::file-state",
+                               G_CALLBACK (xmpp_chat_file_changed_cb),
+                               self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (dino_message, "notify::file-path",
+                               G_CALLBACK (xmpp_chat_file_changed_cb),
+                               self, G_CONNECT_SWAPPED);
+    }
   }
 
   g_list_store_splice (self->message_list, position, removed,
@@ -314,6 +450,54 @@ chatty_xmpp_chat_get_last_message (ChattyChat *chat)
   return chatty_message_get_text (message);
 }
 
+static gboolean
+chatty_xmpp_chat_has_file_upload (ChattyChat *chat)
+{
+  /* Whether the server takes files is only known some time after
+   * connecting.  Most do, and sending tells if this one doesn't. */
+  return TRUE;
+}
+
+static void
+chatty_xmpp_chat_get_files_async (ChattyChat          *chat,
+                                  ChattyMessage       *message,
+                                  GAsyncReadyCallback  callback,
+                                  gpointer             user_data)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+  g_autoptr(GTask) task = NULL;
+  ChattyDinoMessage *dino_message;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_xmpp_chat_get_files_async);
+
+  dino_message = g_object_get_data (G_OBJECT (message), "dino-message");
+
+  if (!dino_message || !chatty_dino_message_get_is_file (dino_message)) {
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED,
+                             "No file found in message");
+    return;
+  }
+
+  /* The state of the file tells how the download goes */
+  chatty_dino_message_download_file (dino_message);
+  g_task_return_boolean (task, TRUE);
+}
+
+static gboolean
+chatty_xmpp_chat_get_files_finish (ChattyChat    *chat,
+                                   GAsyncResult  *result,
+                                   GError       **error)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (chat));
+  g_assert (G_IS_TASK (result));
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
 static void
 chatty_xmpp_chat_load_past_messages (ChattyChat *chat,
                                      int         count)
@@ -358,6 +542,24 @@ chatty_xmpp_chat_set_unread_count (ChattyChat *chat,
 }
 
 static void
+xmpp_chat_send_file_cb (GObject      *object,
+                        GAsyncResult *result,
+                        gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  GError *error = NULL;
+
+  g_assert (G_IS_TASK (task));
+
+  chatty_dino_conversation_send_file_finish (CHATTY_DINO_CONVERSATION (object), result, &error);
+
+  if (error)
+    g_task_return_error (task, error);
+  else
+    g_task_return_boolean (task, TRUE);
+}
+
+static void
 xmpp_chat_send_text_cb (GObject      *object,
                         GAsyncResult *result,
                         gpointer      user_data)
@@ -384,12 +586,27 @@ chatty_xmpp_chat_send_message_async (ChattyChat          *chat,
   ChattyXmppChat *self = (ChattyXmppChat *)chat;
   g_autoptr(GTask) task = NULL;
   const char *text;
+  GList *files;
 
   g_assert (CHATTY_IS_XMPP_CHAT (self));
   g_assert (CHATTY_IS_MESSAGE (message));
 
   task = g_task_new (self, NULL, callback, user_data);
   g_task_set_source_tag (task, chatty_xmpp_chat_send_message_async);
+
+  files = chatty_message_get_files (message);
+
+  /* Like for Matrix it's either a file or text: the message bar doesn't
+   * take text once a file is attached */
+  if (files && files->data && chatty_file_get_path (files->data)) {
+    g_autoptr(GFile) file = NULL;
+
+    file = g_file_new_for_path (chatty_file_get_path (files->data));
+    chatty_dino_conversation_send_file (self->conversation, file,
+                                        xmpp_chat_send_file_cb,
+                                        g_steal_pointer (&task));
+    return;
+  }
 
   text = chatty_message_get_text (message);
 
@@ -594,6 +811,9 @@ chatty_xmpp_chat_class_init (ChattyXmppChatClass *klass)
   chat_class->get_messages = chatty_xmpp_chat_get_messages;
   chat_class->get_users = chatty_xmpp_chat_get_users;
   chat_class->get_last_message = chatty_xmpp_chat_get_last_message;
+  chat_class->has_file_upload = chatty_xmpp_chat_has_file_upload;
+  chat_class->get_files_async = chatty_xmpp_chat_get_files_async;
+  chat_class->get_files_finish = chatty_xmpp_chat_get_files_finish;
   chat_class->load_past_messages = chatty_xmpp_chat_load_past_messages;
   chat_class->is_loading_history = chatty_xmpp_chat_is_loading_history;
   chat_class->get_unread_count = chatty_xmpp_chat_get_unread_count;
