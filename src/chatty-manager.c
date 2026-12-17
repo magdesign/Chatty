@@ -368,6 +368,8 @@ chatty_manager_load (ChattyManager *self)
                              chatty_xmpp_get_account_list (self->xmpp));
   manager_add_to_flat_model (self->chat_list,
                              chatty_xmpp_get_chat_list (self->xmpp));
+  manager_add_to_flat_model (self->contact_list,
+                             chatty_xmpp_get_contact_list (self->xmpp));
   g_signal_connect_object (self->xmpp, "notify::connected",
                            G_CALLBACK (manager_mm_account_changed_cb), self,
                            G_CONNECT_SWAPPED);

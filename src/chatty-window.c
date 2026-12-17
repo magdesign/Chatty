@@ -32,6 +32,7 @@
 #include "dialogs/chatty-new-chat-dialog.h"
 #include "dialogs/chatty-new-muc-dialog.h"
 #include "chatty-log.h"
+#include "chatty-xmpp-buddy.h"
 
 struct _ChattyWindow
 {
@@ -106,6 +107,17 @@ window_set_item (ChattyWindow *self,
 }
 
 static void
+window_start_chat_cb (GObject      *object,
+                      GAsyncResult *result,
+                      gpointer      user_data)
+{
+  g_autoptr(GError) error = NULL;
+
+  if (!chatty_account_start_direct_chat_finish (CHATTY_ACCOUNT (object), result, &error))
+    g_warning ("Failed to start chat: %s", error->message);
+}
+
+static void
 chatty_window_open_item (ChattyWindow *self,
                          ChattyItem   *item)
 {
@@ -120,6 +132,21 @@ chatty_window_open_item (ChattyWindow *self,
     number = chatty_item_get_username (item);
     chatty_window_set_uri (self, number, NULL);
 
+    return;
+  }
+
+  if (CHATTY_IS_XMPP_BUDDY (item)) {
+    ChattyAccount *account;
+    GPtrArray *buddies;
+
+    account = chatty_xmpp_buddy_get_account (CHATTY_XMPP_BUDDY (item));
+    g_return_if_fail (account);
+
+    /* The account opens the chat with its contact */
+    buddies = g_ptr_array_new_full (1, g_free);
+    g_ptr_array_add (buddies, g_strdup (chatty_item_get_username (item)));
+    chatty_account_start_direct_chat_async (account, buddies,
+                                            window_start_chat_cb, NULL);
     return;
   }
 

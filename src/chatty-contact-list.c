@@ -18,6 +18,7 @@
 #include "chatty-list-row.h"
 #include "chatty-manager.h"
 #include "chatty-contact-list.h"
+#include "chatty-xmpp-buddy.h"
 
 #define ITEMS_COUNT 50
 
@@ -160,6 +161,14 @@ contact_list_filter_item_cb (ChattyItem        *item,
 
   if (CHATTY_IS_CHAT (item)) {
     account = chatty_chat_get_account (CHATTY_CHAT (item));
+
+    if (!account || chatty_account_get_status (account) != CHATTY_CONNECTED)
+      return FALSE;
+  }
+
+  /* Contacts of XMPP accounts can be reached only from their account */
+  if (CHATTY_IS_XMPP_BUDDY (item)) {
+    account = chatty_xmpp_buddy_get_account (CHATTY_XMPP_BUDDY (item));
 
     if (!account || chatty_account_get_status (account) != CHATTY_CONNECTED)
       return FALSE;

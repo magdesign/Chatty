@@ -26,6 +26,7 @@
 #include "chatty-list-row.h"
 #include "chatty-contact-provider.h"
 #include "chatty-settings.h"
+#include "chatty-xmpp-buddy.h"
 
 struct _ChattyListRow
 {
@@ -54,6 +55,7 @@ static gboolean
 chatty_list_row_item_is_valid (ChattyItem *item)
 {
   return CHATTY_IS_CONTACT (item) ||
+    CHATTY_IS_XMPP_BUDDY (item) ||
     CHATTY_IS_CHAT (item);
 }
 
@@ -163,6 +165,8 @@ chatty_list_row_update (ChattyListRow *self)
      g_signal_connect (gesture, "pressed", G_CALLBACK (long_pressed), self);
    }
 
+  } else if (CHATTY_IS_XMPP_BUDDY (self->item)) {
+    subtitle = chatty_item_get_username (self->item);
   } else if (CHATTY_IS_CHAT (self->item) && !self->hide_chat_details) {
     g_autofree char *unread = NULL;
     const char *last_message;
