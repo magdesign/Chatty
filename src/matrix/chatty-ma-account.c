@@ -578,10 +578,20 @@ ma_account_sync_chats (ChattyMaAccount *self)
     chat = g_list_model_get_item (G_LIST_MODEL (self->chat_list), i - 1);
     source = ma_account_chat_get_source (chat);
 
-    if (source && g_hash_table_contains (sources, source))
+    if (source && g_hash_table_contains (sources, source)) {
+      ChattyChatState state = chatty_chat_get_chat_state (chat);
+
       g_hash_table_remove (sources, source);
-    else
+
+      /* An invitation that got accepted is the same room in another list.
+       * The chat list is sorted by state, so tell that the chat changed. */
+      if (GPOINTER_TO_INT (g_object_get_data (G_OBJECT (chat), "ma-chat-state")) != (int)state) {
+        g_object_set_data (G_OBJECT (chat), "ma-chat-state", GINT_TO_POINTER (state));
+        g_list_model_items_changed (G_LIST_MODEL (self->chat_list), i - 1, 1, 1);
+      }
+    } else {
       g_list_store_remove (self->chat_list, i - 1);
+    }
   }
 
   for (guint i = 0; i < ordered->len; i++) {
@@ -599,6 +609,8 @@ ma_account_sync_chats (ChattyMaAccount *self)
       chatty_ma_chat_set_data (CHATTY_MA_CHAT (chat), CHATTY_ACCOUNT (self), self->cm_client);
     }
 
+    g_object_set_data (G_OBJECT (chat), "ma-chat-state",
+                       GINT_TO_POINTER (chatty_chat_get_chat_state (chat)));
     g_list_store_append (self->chat_list, chat);
   }
 }
