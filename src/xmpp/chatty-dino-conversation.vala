@@ -243,12 +243,39 @@ public class Conversation : Object {
     internal void on_correction(Dino.MessageItem item) {
         for (uint i = messages.get_n_items(); i > 0; i--) {
             var message = (Message) messages.get_item(i - 1);
-            if (message.item.id == item.id && !message.is_file) {
-                message.replace_item(item);
-                break;
+            if (message.item.id != item.id || message.is_file) continue;
+
+            bool moved = message.item.time.compare(item.time) != 0;
+            message.replace_item(item);
+
+            /* The history of the server comes newest first, so a correction
+             * can be here before the message it corrects. Once that one is
+             * there, the message belongs where the original was sent. */
+            if (moved) {
+                messages.remove(i - 1);
+                insert_sorted(message);
             }
+            break;
         }
         update_editable();
+    }
+
+    private void insert_sorted(Message message) {
+        uint n_items = messages.get_n_items();
+
+        /* Items older than what's loaded are found by load_older() */
+        if (n_items > 0 && !history_complete) {
+            var oldest = (Message) messages.get_item(0);
+            if (message.item.compare(oldest.item) < 0) return;
+        }
+
+        uint position = n_items;
+        while (position > 0) {
+            var other = (Message) messages.get_item(position - 1);
+            if (other.item.compare(message.item) < 0) break;
+            position--;
+        }
+        messages.insert(position, message);
     }
 
     private weak Message? editable;
