@@ -12,6 +12,9 @@
  *   CHATTY_TEST_XMPP_USER_A, CHATTY_TEST_XMPP_PASSWORD_A
  *   CHATTY_TEST_XMPP_USER_B, CHATTY_TEST_XMPP_PASSWORD_B
  *
+ * Optionally CHATTY_TEST_XMPP_MUC_SERVICE is the address of a group chat
+ * service the accounts may create group chats at, like conference.example.org.
+ *
  * Optionally CHATTY_TEST_XMPP_USER_NO_OMEMO is the address of
  * an account that never used OMEMO, to test that nothing is
  * sent to it from an encrypted chat.
@@ -471,6 +474,64 @@ has_avatar (gpointer user_data)
     memcmp (content, g_bytes_get_data (wait->image, NULL), length) == 0;
 }
 
+typedef struct {
+  char *room;
+  char *inviter;
+} Invitation;
+
+static void
+invitation_cb (ChattyDinoAccount *account,
+               const char        *room,
+               const char        *inviter,
+               const char        *reason,
+               Invitation        *invitation)
+{
+  g_free (invitation->room);
+  g_free (invitation->inviter);
+  invitation->room = g_strdup (room);
+  invitation->inviter = g_strdup (inviter);
+}
+
+static gboolean
+has_invitation (gpointer user_data)
+{
+  Invitation *invitation = user_data;
+
+  return invitation->room != NULL;
+}
+
+typedef struct {
+  ChattyDinoConversation *conversation;
+  guint                   n_members;
+} MemberWait;
+
+static gboolean
+has_n_members (gpointer user_data)
+{
+  MemberWait *wait = user_data;
+  GListModel *members;
+
+  members = G_LIST_MODEL (chatty_dino_conversation_get_members (wait->conversation));
+
+  return g_list_model_get_n_items (members) == wait->n_members;
+}
+
+typedef struct {
+  ChattyDinoConversation *conversation;
+  const char             *topic;
+} TopicWait;
+
+static gboolean
+has_topic (gpointer user_data)
+{
+  TopicWait *wait = user_data;
+  g_autofree char *topic = NULL;
+
+  topic = chatty_dino_conversation_get_topic (wait->conversation);
+
+  return g_strcmp0 (topic, wait->topic) == 0;
+}
+
 static void
 contact_request_cb (ChattyDinoAccount  *account,
                     const char         *jid,
@@ -873,6 +934,110 @@ test_xmpp_live_chat (void)
 
   /* Bob added Alice himself, so he never got asked about her request */
   g_assert_null (bob_asked);
+
+  /* Alice opens a group chat and invites Bob, who joins */
+  if (g_getenv ("CHATTY_TEST_XMPP_MUC_SERVICE")) {
+    g_autoptr(ChattyDinoConversation) alice_room = NULL;
+    g_autoptr(ChattyDinoConversation) bob_room = NULL;
+    g_autoptr(ChattyDinoMessage) room_message = NULL;
+    g_autoptr(ChattyDinoMember) first = NULL;
+    g_autoptr(ChattyDinoMember) second = NULL;
+    g_autoptr(GAsyncResult) result = NULL;
+    g_autoptr(GAsyncResult) bob_result = NULL;
+    g_autofree char *room = NULL;
+    g_autofree char *topic = NULL;
+    g_autofree char *text = NULL;
+    Invitation invitation = { NULL, NULL };
+    MemberWait member_wait;
+    TopicWait topic_wait;
+    GListModel *members;
+    gulong id;
+
+    room = g_strdup_printf ("chatty-test-%s@%s", run_id, g_getenv ("CHATTY_TEST_XMPP_MUC_SERVICE"));
+    topic = g_strdup_printf ("Testing (%s)", run_id);
+    text = g_strdup_printf ("Hello everybody (%s)", run_id);
+
+    chatty_dino_account_join_room (alice, room, "Alice", NULL, async_result_cb, &result);
+    wait_until (has_result, &result, "creating group chat");
+    alice_room = chatty_dino_account_join_room_finish (alice, result, &error);
+    g_assert_no_error (error);
+    g_assert_true (chatty_dino_conversation_get_is_groupchat (alice_room));
+    /* It's a private group chat, which can be encrypted and is by default */
+    g_assert_true (chatty_dino_conversation_get_can_encrypt (alice_room));
+    g_assert_true (chatty_dino_conversation_get_encrypted (alice_room));
+
+    member_wait.conversation = alice_room;
+    member_wait.n_members = 1;
+    wait_until (has_n_members, &member_wait, "Alice in the group chat");
+    members = G_LIST_MODEL (chatty_dino_conversation_get_members (alice_room));
+    first = g_list_model_get_item (members, 0);
+    g_assert_cmpstr (chatty_dino_member_get_name (first), ==, "Alice");
+    g_assert_true (chatty_dino_member_get_is_self (first));
+    g_clear_object (&first);
+
+    /* Nobody invited Bob so far */
+    chatty_dino_account_accept_invitation (bob, room, async_result_cb, &bob_result);
+    wait_until (has_result, &bob_result, "refusing to join uninvited");
+    g_assert_null (chatty_dino_account_accept_invitation_finish (bob, bob_result, &error));
+    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+    g_clear_error (&error);
+    g_clear_object (&bob_result);
+
+    id = g_signal_connect (bob, "invitation", G_CALLBACK (invitation_cb), &invitation);
+    chatty_dino_conversation_invite (alice_room, user_b, &error);
+    g_assert_no_error (error);
+    wait_until (has_invitation, &invitation, "invitation");
+    g_signal_handler_disconnect (bob, id);
+    g_assert_cmpstr (invitation.room, ==, room);
+    /* The group chat passes it on and tells who it's from, as its
+     * members may know the addresses of each other */
+    g_assert_cmpstr (invitation.inviter, ==, user_a);
+
+    chatty_dino_account_accept_invitation (bob, room, async_result_cb, &bob_result);
+    wait_until (has_result, &bob_result, "joining group chat");
+    bob_room = chatty_dino_account_accept_invitation_finish (bob, bob_result, &error);
+    g_assert_no_error (error);
+    g_assert_true (chatty_dino_conversation_get_is_groupchat (bob_room));
+
+    /* Both see both, sorted by name.  Bob got the user name of his
+     * address as name. */
+    member_wait.n_members = 2;
+    wait_until (has_n_members, &member_wait, "Bob in the group chat, for Alice");
+    member_wait.conversation = bob_room;
+    wait_until (has_n_members, &member_wait, "Bob in the group chat, for Bob");
+    first = g_list_model_get_item (members, 0);
+    second = g_list_model_get_item (members, 1);
+    g_assert_cmpstr (chatty_dino_member_get_name (first), ==, "Alice");
+    g_assert_true (chatty_dino_member_get_is_self (first));
+    g_assert_false (chatty_dino_member_get_is_self (second));
+    g_assert_true (g_str_has_prefix (user_b, chatty_dino_member_get_name (second)));
+
+    /* The topic Alice sets is the topic for both */
+    chatty_dino_conversation_change_topic (alice_room, topic, &error);
+    g_assert_no_error (error);
+    topic_wait.conversation = alice_room;
+    topic_wait.topic = topic;
+    wait_until (has_topic, &topic_wait, "topic for Alice");
+    topic_wait.conversation = bob_room;
+    wait_until (has_topic, &topic_wait, "topic for Bob");
+
+    /* What Bob writes is encrypted for Alice */
+    g_assert_true (chatty_dino_conversation_get_encrypted (bob_room));
+    send_first_text (bob_room, text);
+    room_message = wait_for_message (alice, room, text);
+    g_assert_false (chatty_dino_message_get_outgoing (room_message));
+    g_assert_true (chatty_dino_message_get_encrypted (room_message));
+
+    /* Closing a group chat leaves it */
+    chatty_dino_conversation_close (bob_room);
+    member_wait.conversation = alice_room;
+    member_wait.n_members = 1;
+    wait_until (has_n_members, &member_wait, "Bob left the group chat");
+    chatty_dino_conversation_close (alice_room);
+
+    g_free (invitation.room);
+    g_free (invitation.inviter);
+  }
 
   /* A message the server can't deliver fails, and we get to know why */
   {

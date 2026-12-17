@@ -136,6 +136,21 @@ public class Client : Object {
             if (account != null) account.contact_request(jid.bare_jid.to_string());
         });
 
+        /* Who is in a group chat is known from the presence of its occupants */
+        var presence_manager = stream_interactor.get_module(Dino.PresenceManager.IDENTITY);
+        presence_manager.show_received.connect(on_presence_changed);
+        presence_manager.received_offline_presence.connect(on_presence_changed);
+
+        var muc_manager = stream_interactor.get_module(Dino.MucManager.IDENTITY);
+        muc_manager.subject_set.connect((dino_account, jid, subject) => {
+            Conversation? conversation = find_groupchat(dino_account, jid);
+            if (conversation != null) conversation.notify_property("topic");
+        });
+        muc_manager.invite_received.connect((dino_account, room_jid, from_jid, password, reason) => {
+            Account? account = find_account(dino_account);
+            if (account != null) account.on_invitation(room_jid, from_jid, password, reason);
+        });
+
         var avatar_manager = stream_interactor.get_module(Dino.AvatarManager.IDENTITY);
         avatar_manager.received_avatar.connect(on_avatar_changed);
         avatar_manager.fetched_avatar.connect(on_avatar_changed);
@@ -232,6 +247,19 @@ public class Client : Object {
             if (conversation != null) conversation.on_delivery_error(dino_message, text);
             return;
         }
+    }
+
+    private Conversation? find_groupchat(Dino.Entities.Account dino_account, Xmpp.Jid jid) {
+        Dino.Entities.Conversation? dino_conversation = stream_interactor.get_module(Dino.ConversationManager.IDENTITY)
+                .get_conversation(jid.bare_jid, dino_account, Dino.Entities.Conversation.Type.GROUPCHAT);
+        return dino_conversation != null ? find_conversation(dino_conversation) : null;
+    }
+
+    private void on_presence_changed(Xmpp.Jid jid, Dino.Entities.Account dino_account) {
+        if (jid.resourcepart == null) return;
+
+        Conversation? conversation = find_groupchat(dino_account, jid);
+        if (conversation != null) conversation.on_members_changed();
     }
 
     private void on_avatar_changed(Xmpp.Jid jid, Dino.Entities.Account dino_account) {

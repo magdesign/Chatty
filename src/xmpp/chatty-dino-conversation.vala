@@ -21,6 +21,21 @@ public class Conversation : Object {
     public string name { owned get { return Dino.get_conversation_display_name(client.stream_interactor, dino, null); } }
     public bool is_groupchat { get { return dino.type_ == Dino.Entities.Conversation.Type.GROUPCHAT; } }
 
+    /** What the group chat is about, as set by its moderators. null for chats with contacts. */
+    public string? topic {
+        owned get {
+            if (!is_groupchat) return null;
+            string? subject = client.stream_interactor.get_module(Dino.MucManager.IDENTITY).get_groupchat_subject(dino.counterpart, dino.account);
+            return (subject != null && subject.strip().length > 0) ? subject.strip() : null;
+        }
+    }
+
+    /**
+     * Who is in the group chat right now, sorted by name. The items are
+     * Member. Empty for chats with contacts and while not connected.
+     */
+    public GLib.ListStore members { get; private set; default = new GLib.ListStore(typeof(Member)); }
+
     /**
      * The messages we know of, the oldest first. Items are #ChattyDinoMessage.
      * Use load_older() to get more of the history.
@@ -73,6 +88,91 @@ public class Conversation : Object {
         /* Have the latest message at hand, the chat list shows it */
         load_older(1);
         update_unread();
+        on_members_changed();
+    }
+
+    private uint reload_members_id = 0;
+
+    /* Somebody joined or left, which comes in bursts when joining a group chat */
+    internal void on_members_changed() {
+        if (!is_groupchat || reload_members_id != 0) return;
+
+        reload_members_id = Idle.add(() => {
+            reload_members_id = 0;
+            reload_members();
+            return Source.REMOVE;
+        });
+    }
+
+    private void reload_members() {
+        if (client == null) return;
+
+        var muc_manager = client.stream_interactor.get_module(Dino.MucManager.IDENTITY);
+        Gee.List<Xmpp.Jid>? occupants = muc_manager.get_occupants(dino.counterpart, dino.account);
+        Xmpp.Jid? own_jid = muc_manager.get_own_jid(dino.counterpart, dino.account);
+        Object[] loaded = {};
+
+        if (occupants != null) {
+            occupants.sort((a, b) => (a.resourcepart ?? "").collate(b.resourcepart ?? ""));
+
+            foreach (Xmpp.Jid occupant in occupants) {
+                if (occupant.resourcepart == null) continue;
+
+                Xmpp.Jid? real_jid = muc_manager.get_real_jid(occupant, dino.account);
+                loaded += new Member(occupant.to_string(), occupant.resourcepart,
+                                     real_jid != null ? real_jid.bare_jid.to_string() : null,
+                                     own_jid != null && own_jid.equals(occupant));
+            }
+        }
+
+        /* Mostly it's a presence update of somebody who is there already */
+        bool same = loaded.length == members.get_n_items();
+        for (uint i = 0; same && i < loaded.length; i++) {
+            var old_member = (Member) members.get_item(i);
+            var new_member = (Member) loaded[i];
+            same = old_member.jid == new_member.jid && old_member.real_jid == new_member.real_jid && old_member.is_self == new_member.is_self;
+        }
+        if (!same) members.splice(0, members.get_n_items(), loaded);
+    }
+
+    /**
+     * Ask the group chat to change its topic. Whether the user may do so is
+     * up to the group chat, `topic` changes if it agrees.
+     */
+    public void change_topic(string topic) throws Error {
+        if (!is_groupchat) {
+            throw new IOError.NOT_SUPPORTED("Only group chats have a topic");
+        }
+        if (account == null || account.state != AccountState.CONNECTED) {
+            throw new IOError.NOT_CONNECTED("The account isn't connected");
+        }
+
+        client.stream_interactor.get_module(Dino.MucManager.IDENTITY).change_subject(dino.account, dino.counterpart, topic.strip());
+    }
+
+    /**
+     * Invite @jid to the group chat. Whether that's allowed is up to the
+     * group chat, which doesn't tell if it refuses.
+     */
+    public void invite(string jid) throws Error {
+        Xmpp.Jid parsed;
+
+        if (!is_groupchat) {
+            throw new IOError.NOT_SUPPORTED("Only group chats have invitations");
+        }
+        try {
+            parsed = Xmpp.Jid.from_string(jid).bare_jid;
+        } catch (Xmpp.InvalidJidError e) {
+            throw new IOError.INVALID_ARGUMENT("“%s” isn't a valid XMPP address: %s", jid, e.message);
+        }
+        if (parsed.localpart == null) {
+            throw new IOError.INVALID_ARGUMENT("“%s” isn't a valid XMPP address", jid);
+        }
+        if (account == null || account.state != AccountState.CONNECTED) {
+            throw new IOError.NOT_CONNECTED("The account isn't connected");
+        }
+
+        client.stream_interactor.get_module(Dino.MucManager.IDENTITY).invite(dino.account, dino.counterpart, parsed);
     }
 
     private Message? wrap(Dino.ContentItem item) {

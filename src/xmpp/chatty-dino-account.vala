@@ -67,6 +67,45 @@ public class Account : Object {
     public signal void contact_request(string jid);
 
     /**
+     * Emitted when @inviter invites the user to the group chat @room_jid.
+     * @inviter is an XMPP address, or the name somebody uses in the group
+     * chat if it doesn't tell the addresses of its members. @reason is
+     * what the inviter wrote, if anything. Join with accept_invitation(),
+     * or do nothing.
+     */
+    public signal void invitation(string room_jid, string inviter, string? reason);
+
+    /* The passwords that came with invitations, by group chat */
+    private Gee.HashMap<string, string?> invitations = new Gee.HashMap<string, string?>();
+
+    internal void on_invitation(Xmpp.Jid room_jid, Xmpp.Jid from_jid, string? password, string? reason) {
+        string room = room_jid.bare_jid.to_string();
+
+        /* Invitations passed on by the group chat come from room@server/name */
+        string inviter = (from_jid.equals_bare(room_jid) && from_jid.resourcepart != null) ?
+                from_jid.resourcepart : from_jid.bare_jid.to_string();
+
+        invitations[room] = password;
+        invitation(room, inviter,
+                   (reason != null && reason.strip().length > 0) ? reason.strip() : null);
+    }
+
+    /**
+     * Join the group chat @room_jid the user was invited to.
+     */
+    public async Conversation accept_invitation(string room_jid) throws Error {
+        if (!invitations.has_key(room_jid)) {
+            throw new IOError.NOT_FOUND("There's no invitation to %s", room_jid);
+        }
+
+        string? password = invitations[room_jid];
+        Conversation conversation = yield join_room(room_jid, null, password);
+        invitations.unset(room_jid);
+
+        return conversation;
+    }
+
+    /**
      * Emitted when the picture of @jid changed or got available.
      * @jid is the address of a contact, of a group chat, of somebody in
      * a group chat (room@server/name) or of the account itself.
@@ -548,9 +587,11 @@ public class Account : Object {
                 break;
         }
 
-        /* Which message can be corrected depends on being connected */
+        /* Which message can be corrected depends on being connected, and
+         * nobody is known to be in a group chat while offline */
         for (uint i = 0; i < conversations.get_n_items(); i++) {
             ((Conversation) conversations.get_item(i)).update_editable();
+            ((Conversation) conversations.get_item(i)).on_members_changed();
         }
     }
 
