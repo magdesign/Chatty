@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <interface>
   <template class="ChattyNewChatDialog" parent="AdwDialog">
+    <property name="presentation-mode">floating</property>
     <child>
       <object class="AdwToolbarView">
         <child type="top">
