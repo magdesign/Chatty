@@ -11,6 +11,7 @@ chatty_dino_deps = [
   dependency('gtk4'),
   dependency('libadwaita-1'),
   dependency('libomemo-c'),
+  dependency('libsecret-1'),
   dependency('libsoup-3.0'),
   dependency('sqlite3'),
   libdino_dep,
@@ -20,7 +21,14 @@ chatty_dino_deps = [
 libchatty_dino = static_library(
   'chatty-dino',
   files([
+    'chatty-dino-account.vala',
     'chatty-dino-application.vala',
+    'chatty-dino-client.vala',
+    'chatty-dino-conversation.vala',
+    'chatty-dino-message.vala',
+    'chatty-dino-notifier.vala',
+    'chatty-dino-omemo.vala',
+    'chatty-dino-secrets.vala',
   ]),
   vala_header: 'chatty-dino.h',
   vala_vapi: 'chatty-dino.vapi',
