@@ -45,8 +45,10 @@ struct _ChattyMessageRow
 
   GtkWidget  *popover;
   GtkWidget  *delete_button;
+  GtkWidget  *edit_button;
 
   GBinding   *name_binding;
+  char       *shown_text;
 
   ChattyMessage *message;
   ChattyProtocol protocol;
@@ -60,6 +62,7 @@ G_DEFINE_TYPE (ChattyMessageRow, chatty_message_row, GTK_TYPE_LIST_BOX_ROW)
 
 enum {
   DELETE_REQUESTED,
+  EDIT_REQUESTED,
   N_SIGNALS
 };
 
@@ -225,7 +228,11 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
   time_str = chatty_clock_get_human_time (chatty_clock_get_default (),
                                           time_stamp, TRUE);
 
-  footer = g_strconcat (time_str, status_str, NULL);
+  if (chatty_message_get_edited (self->message))
+    /* TRANSLATORS: Shown in front of the time of a message that was changed after sending */
+    footer = g_strconcat (_("Edited"), " · ", time_str, status_str, NULL);
+  else
+    footer = g_strconcat (time_str, status_str, NULL);
   gtk_label_set_markup (GTK_LABEL (self->footer_label), footer);
   gtk_widget_set_visible (self->footer_label, footer && *footer);
 
@@ -312,6 +319,32 @@ message_row_update_delete (ChattyMessageRow *self)
 }
 
 static void
+chatty_message_row_edit_message (GtkWidget  *widget,
+                                 const char *action_name,
+                                 GVariant   *param)
+{
+  ChattyMessageRow *self = CHATTY_MESSAGE_ROW (widget);
+
+  g_assert (CHATTY_IS_MESSAGE_ROW (self));
+
+  g_signal_emit (self, signals[EDIT_REQUESTED], 0, self->message);
+}
+
+/* The chat tells which of the own messages can be edited */
+static void
+message_row_update_edit (ChattyMessageRow *self)
+{
+  gboolean can_edit;
+
+  can_edit = chatty_message_get_can_edit (self->message) &&
+    chatty_message_get_msg_direction (self->message) == CHATTY_DIRECTION_OUT &&
+    !chatty_message_is_redacted (self->message);
+
+  gtk_widget_set_visible (self->edit_button, can_edit);
+  gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.edit-message", can_edit);
+}
+
+static void
 long_pressed (GtkGestureLongPress *gesture,
               gdouble              x,
               gdouble              y,
@@ -364,6 +397,43 @@ message_row_show_redacted (ChattyMessageRow *self)
   gtk_widget_add_css_class (self->message_body, "dim-label");
 }
 
+/* The text is set when the row is created, and again if the message was edited */
+static void
+message_row_update_text (ChattyMessageRow *self)
+{
+  const char *text;
+
+  g_assert (CHATTY_IS_MESSAGE_ROW (self));
+
+  text = chatty_message_get_text (self->message);
+
+  if (chatty_message_is_redacted (self->message) ||
+      g_strcmp0 (text, self->shown_text) == 0)
+    return;
+
+  g_free (self->shown_text);
+  self->shown_text = g_strdup (text);
+
+  gtk_widget_set_visible (self->message_body, text && *text);
+  /* Drop what was set for the quotes of the old text */
+  gtk_label_set_attributes (GTK_LABEL (self->message_body), NULL);
+
+  if (text && *text) {
+    g_autofree char *content = NULL;
+
+    content = text_item_linkify (text);
+
+    if (content && *content)
+      gtk_label_set_markup (GTK_LABEL (self->message_body), content);
+    else
+      gtk_label_set_text (GTK_LABEL (self->message_body), text);
+  } else {
+    gtk_label_set_text (GTK_LABEL (self->message_body), "");
+  }
+
+  text_item_update_quotes (self);
+}
+
 static void
 message_row_update_message (ChattyMessageRow *self)
 {
@@ -372,8 +442,11 @@ message_row_update_message (ChattyMessageRow *self)
 
   if (chatty_message_is_redacted (self->message))
     message_row_show_redacted (self);
+  else
+    message_row_update_text (self);
 
   message_row_update_delete (self);
+  message_row_update_edit (self);
 
   chatty_message_row_update_footer (self);
 
@@ -408,6 +481,7 @@ chatty_message_row_dispose (GObject *object)
   ChattyMessageRow *self = (ChattyMessageRow *)object;
 
   g_clear_object (&self->message);
+  g_clear_pointer (&self->shown_text, g_free);
 
   G_OBJECT_CLASS (chatty_message_row_parent_class)->dispose (object);
 }
@@ -435,6 +509,21 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
                   G_TYPE_NONE, 1,
                   CHATTY_TYPE_MESSAGE);
 
+  /**
+   * ChattyMessageRow::edit-requested:
+   * @self: A #ChattyMessageRow
+   * @message: The #ChattyMessage the user wants to edit
+   *
+   * Emitted when the user asks to edit the message of the row.
+   */
+  signals[EDIT_REQUESTED] =
+    g_signal_new ("edit-requested",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0, NULL, NULL, NULL,
+                  G_TYPE_NONE, 1,
+                  CHATTY_TYPE_MESSAGE);
+
   gtk_widget_class_set_template_from_resource (widget_class,
                                                "/sm/puri/Chatty/"
                                                "ui/chatty-message-row.ui");
@@ -443,6 +532,7 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, author_label);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, popover);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, delete_button);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, edit_button);
 
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, message_content);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, files_box);
@@ -454,6 +544,7 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
 
   gtk_widget_class_install_action (widget_class, "win.copy-text", NULL, chatty_message_row_copy_message_text);
   gtk_widget_class_install_action (widget_class, "win.delete-message", NULL, chatty_message_row_delete_message);
+  gtk_widget_class_install_action (widget_class, "win.edit-message", NULL, chatty_message_row_edit_message);
 }
 
 static void
@@ -527,7 +618,6 @@ chatty_message_row_new (ChattyMessage  *message,
   }
 
   gtk_widget_set_visible (self->message_title, subject && *subject);
-  gtk_widget_set_visible (self->message_body, text && *text);
 
   if (subject && *subject) {
     g_autofree char *content = NULL;
@@ -540,22 +630,11 @@ chatty_message_row_new (ChattyMessage  *message,
       gtk_label_set_text (GTK_LABEL (self->message_title), subject);
   }
 
-  if (text && *text) {
-    g_autofree char *content = NULL;
-
-    content = text_item_linkify (text);
-
-    if (content && *content)
-      gtk_label_set_markup (GTK_LABEL (self->message_body), content);
-    else
-      gtk_label_set_text (GTK_LABEL (self->message_body), text);
-  }
+  message_row_update_text (self);
 
   if (((text && *text) || (subject && *subject)) &&
       chatty_message_get_files (message))
     gtk_widget_set_visible (self->content_separator, TRUE);
-
-  text_item_update_quotes (self);
 
   if (direction == CHATTY_DIRECTION_IN) {
     gtk_widget_add_css_class (self->message_content, "bubble_white");

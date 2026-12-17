@@ -45,6 +45,12 @@ gboolean            chatty_message_get_encrypted   (ChattyMessage      *self);
 GList              *chatty_message_get_files       (ChattyMessage      *self);
 void                chatty_message_set_files       (ChattyMessage      *self,
                                                     GList              *files);
+gboolean            chatty_message_get_can_edit    (ChattyMessage      *self);
+void                chatty_message_set_can_edit    (ChattyMessage      *self,
+                                                    gboolean            can_edit);
+gboolean            chatty_message_get_edited      (ChattyMessage      *self);
+void                chatty_message_set_edited      (ChattyMessage      *self,
+                                                    gboolean            edited);
 const char         *chatty_message_get_error_text  (ChattyMessage      *self);
 void                chatty_message_set_error_text  (ChattyMessage      *self,
                                                     const char         *error_text);
@@ -55,6 +61,8 @@ guint               chatty_message_get_sms_id      (ChattyMessage      *self);
 void                chatty_message_set_sms_id      (ChattyMessage      *self,
                                                     guint               id);
 const char         *chatty_message_get_text        (ChattyMessage      *self);
+void                chatty_message_set_text        (ChattyMessage      *self,
+                                                    const char         *text);
 void                chatty_message_set_user        (ChattyMessage      *self,
                                                     ChattyItem         *sender);
 ChattyItem         *chatty_message_get_user        (ChattyMessage      *self);

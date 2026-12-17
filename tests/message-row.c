@@ -162,6 +162,54 @@ delete_requested_cb (ChattyMessageRow *row,
 }
 
 static void
+test_message_row_edit (void)
+{
+  g_autoptr(ChattyMessage) sent = NULL;
+  g_autoptr(ChattyMessage) received = NULL;
+  g_autoptr(ChattyMessage) requested = NULL;
+  GtkWidget *row, *received_row;
+
+  sent = chatty_message_new (NULL, "hi", "uid", 0, CHATTY_MESSAGE_TEXT,
+                             CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
+  row = g_object_ref_sink (chatty_message_row_new (sent, CHATTY_PROTOCOL_XMPP, TRUE));
+  g_signal_connect (row, "edit-requested", G_CALLBACK (delete_requested_cb), &requested);
+
+  /* Messages can't be edited unless the chat says so */
+  g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->edit_button));
+  gtk_widget_activate_action (row, "win.edit-message", NULL);
+  g_assert_null (requested);
+
+  chatty_message_set_can_edit (sent, TRUE);
+  g_assert_true (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->edit_button));
+  gtk_widget_activate_action (row, "win.edit-message", NULL);
+  g_assert_true (requested == sent);
+
+  chatty_message_set_can_edit (sent, FALSE);
+  g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->edit_button));
+
+  /* The row follows the text */
+  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (CHATTY_MESSAGE_ROW (row)->message_body)), ==, "hi");
+  chatty_message_set_text (sent, "> quoted\nhello");
+  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (CHATTY_MESSAGE_ROW (row)->message_body)), ==, "> quoted\nhello");
+  chatty_message_set_text (sent, "hello https://example.com");
+  g_assert_cmpstr (gtk_label_get_text (GTK_LABEL (CHATTY_MESSAGE_ROW (row)->message_body)), ==, "hello https://example.com");
+
+  /* An edited message says so */
+  g_assert_null (strstr (gtk_label_get_text (GTK_LABEL (CHATTY_MESSAGE_ROW (row)->footer_label)), "Edited"));
+  chatty_message_set_edited (sent, TRUE);
+  g_assert_nonnull (strstr (gtk_label_get_text (GTK_LABEL (CHATTY_MESSAGE_ROW (row)->footer_label)), "Edited"));
+  g_object_unref (row);
+
+  /* Only own messages can be edited */
+  received = chatty_message_new (NULL, "hi", "uid2", 0, CHATTY_MESSAGE_TEXT,
+                                 CHATTY_DIRECTION_IN, CHATTY_STATUS_RECEIVED);
+  chatty_message_set_can_edit (received, TRUE);
+  received_row = g_object_ref_sink (chatty_message_row_new (received, CHATTY_PROTOCOL_XMPP, TRUE));
+  g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (received_row)->edit_button));
+  g_object_unref (received_row);
+}
+
+static void
 test_message_row_delete (void)
 {
   g_autoptr(ChattyMessage) sent = new_sent_message ("$sent");
@@ -241,6 +289,7 @@ main (int   argc,
   g_test_add_func ("/message-text/markup", test_message_text_markup);
   g_test_add_func ("/message-row/redacted", test_message_row_redacted);
   g_test_add_func ("/message-row/delete", test_message_row_delete);
+  g_test_add_func ("/message-row/edit", test_message_row_edit);
 
   return g_test_run ();
 }

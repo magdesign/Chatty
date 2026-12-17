@@ -49,6 +49,8 @@ struct _ChattyMessage
   time_t           time;
 
   guint            encrypted : 1;
+  guint            can_edit : 1;
+  guint            edited : 1;
   guint            redacted : 1;
   /* Set if files are created with file path string */
   guint            files_are_path : 1;
@@ -387,6 +389,70 @@ chatty_message_set_files (ChattyMessage *self,
 }
 
 /**
+ * chatty_message_get_can_edit:
+ * @self: A #ChattyMessage
+ *
+ * Returns: %TRUE if the text of the message can be changed
+ * with chatty_chat_edit_message_async().
+ */
+gboolean
+chatty_message_get_can_edit (ChattyMessage *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MESSAGE (self), FALSE);
+
+  return self->can_edit;
+}
+
+/**
+ * chatty_message_set_can_edit:
+ * @self: A #ChattyMessage
+ * @can_edit: Whether the message can be edited
+ *
+ * Set by the chat the message belongs to, as it depends on
+ * the protocol which messages can be edited.
+ */
+void
+chatty_message_set_can_edit (ChattyMessage *self,
+                             gboolean       can_edit)
+{
+  g_return_if_fail (CHATTY_IS_MESSAGE (self));
+
+  if (self->can_edit == !!can_edit)
+    return;
+
+  self->can_edit = !!can_edit;
+  g_signal_emit (self, signals[UPDATED], 0);
+}
+
+/**
+ * chatty_message_get_edited:
+ * @self: A #ChattyMessage
+ *
+ * Returns: %TRUE if the sender changed the message after
+ * sending it.
+ */
+gboolean
+chatty_message_get_edited (ChattyMessage *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MESSAGE (self), FALSE);
+
+  return self->edited;
+}
+
+void
+chatty_message_set_edited (ChattyMessage *self,
+                           gboolean       edited)
+{
+  g_return_if_fail (CHATTY_IS_MESSAGE (self));
+
+  if (self->edited == !!edited)
+    return;
+
+  self->edited = !!edited;
+  g_signal_emit (self, signals[UPDATED], 0);
+}
+
+/**
  * chatty_message_get_error_text:
  * @self: A #ChattyMessage
  *
@@ -470,6 +536,29 @@ chatty_message_get_text (ChattyMessage *self)
     return "";
 
   return self->message;
+}
+
+/**
+ * chatty_message_set_text:
+ * @self: A #ChattyMessage
+ * @text: (nullable): The new text
+ *
+ * Replace the text of the message, for protocols where
+ * senders can change their messages.
+ */
+void
+chatty_message_set_text (ChattyMessage *self,
+                         const char    *text)
+{
+  g_return_if_fail (CHATTY_IS_MESSAGE (self));
+
+  if (g_strcmp0 (self->message, text) == 0)
+    return;
+
+  g_free (self->message);
+  self->message = g_strdup (text);
+
+  g_signal_emit (self, signals[UPDATED], 0);
 }
 
 void
