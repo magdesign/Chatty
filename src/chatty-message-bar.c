@@ -34,6 +34,7 @@
 #include "chatty-ma-chat.h"
 #include "chatty-message.h"
 #include "chatty-mm-chat.h"
+#include "chatty-xmpp-chat.h"
 #include "chatty-settings.h"
 
 struct _ChattyMessageBar
@@ -325,7 +326,24 @@ view_send_message_async_cb (GObject      *object,
                             GAsyncResult *result,
                             gpointer      user_data)
 {
-  ChattyMessageBar *self = CHATTY_MESSAGE_BAR (user_data);
+  g_autoptr(ChattyMessageBar) self = CHATTY_MESSAGE_BAR (user_data);
+  g_autoptr(GError) error = NULL;
+
+  /* XMPP chats refuse to send what can't be encrypted.  The others mark
+   * the message as failed if something goes wrong. */
+  if (!chatty_chat_send_message_finish (CHATTY_CHAT (object), result, &error) &&
+      error && CHATTY_IS_XMPP_CHAT (object)) {
+    AdwDialog *dialog;
+
+    dialog = adw_alert_dialog_new (_("Message Not Sent"), error->message);
+    adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
+    adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "close");
+    adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
+    adw_dialog_present (dialog, GTK_WIDGET (self));
+  }
+
+  if (!self->chat || self->chat != CHATTY_CHAT (object))
+    return;
 
   chatty_chat_set_unread_count (self->chat, 0);
   chatty_chat_withdraw_notification (self->chat);
