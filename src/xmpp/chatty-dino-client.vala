@@ -70,6 +70,12 @@ public class Client : Object {
         stream_interactor.account_added.connect((dino_account) => {
             Account? account = find_account(dino_account);
             if (account != null) account.reload_conversations();
+
+            /* libdino marks messages that bounce as failed but drops the
+             * reason. The modules are new on every connect. */
+            stream_interactor.module_manager.get_module(dino_account, Xmpp.MessageModule.IDENTITY).received_error.connect((stream, stanza, error) => {
+                on_delivery_error(dino_account, stanza, error);
+            });
         });
         stream_interactor.account_removed.connect((dino_account) => {
             Account? account = find_account(dino_account);
@@ -173,6 +179,26 @@ public class Client : Object {
             if (account.jid == jid) return account;
         }
         return null;
+    }
+
+    private void on_delivery_error(Dino.Entities.Account dino_account, Xmpp.MessageStanza stanza, Xmpp.ErrorStanza error) {
+        if (stanza.id == null || stanza.from == null) return;
+        /* Like libdino: the recipient being offline is no failure */
+        if (error.condition == Xmpp.ErrorStanza.CONDITION_RECIPIENT_UNAVAILABLE && error.type_ == Xmpp.ErrorStanza.TYPE_CANCEL) return;
+
+        /* Without a text there's only the name of the error, like "service-unavailable" */
+        string text = (error.text != null && error.text.strip().length > 0) ? error.text.strip() : error.condition.replace("-", " ");
+
+        var conversation_manager = stream_interactor.get_module(Dino.ConversationManager.IDENTITY);
+        var message_storage = stream_interactor.get_module(Dino.MessageStorage.IDENTITY);
+        foreach (Dino.Entities.Conversation dino_conversation in conversation_manager.get_conversations(stanza.from, dino_account)) {
+            Dino.Entities.Message? dino_message = message_storage.get_message_by_stanza_id(stanza.id, dino_conversation);
+            if (dino_message == null) continue;
+
+            Conversation? conversation = find_conversation(dino_conversation);
+            if (conversation != null) conversation.on_delivery_error(dino_message, text);
+            return;
+        }
     }
 
     private void on_name_changed(Dino.Entities.Account dino_account, Xmpp.Jid jid) {

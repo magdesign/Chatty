@@ -42,6 +42,11 @@ public class Message : Object {
     public bool outgoing { get; private set; }
     public bool encrypted { get { return item.encryption != Dino.Entities.Encryption.NONE; } }
     public MessageState state { get; private set; }
+    /**
+     * Why sending failed, as far as it's known: what the server answered
+     * or why a file couldn't be uploaded. Only set if state is FAILED.
+     */
+    public string? error_text { get; private set; }
     /** The address of the sender, in group chats the one of the occupant */
     public string sender { owned get { return item.jid.to_string(); } }
     /** What to show as name of the sender */
@@ -132,9 +137,25 @@ public class Message : Object {
                 break;
         }
 
+        if (new_state == FileState.FAILED && outgoing && file_transfer.error_text != null) {
+            error_text = file_transfer.error_text;
+        }
         if (new_state != file_state) file_state = new_state;
         /* A file that couldn't be uploaded wasn't sent */
         if (outgoing) update_state();
+    }
+
+    /* The id libdino has for the message, -1 for files */
+    internal int dino_message_id {
+        get {
+            var message_item = item as Dino.MessageItem;
+            return message_item != null ? message_item.message.id : -1;
+        }
+    }
+
+    internal void set_delivery_error(string text) {
+        error_text = text;
+        update_state();
     }
 
     private void update_state() {

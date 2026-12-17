@@ -87,6 +87,7 @@ xmpp_chat_message_state_changed_cb (ChattyMessage     *message,
   g_assert (CHATTY_IS_MESSAGE (message));
   g_assert (CHATTY_DINO_IS_MESSAGE (dino_message));
 
+  chatty_message_set_error_text (message, chatty_dino_message_get_error_text (dino_message));
   chatty_message_set_status (message, xmpp_chat_get_message_status (dino_message), 0);
 }
 
@@ -222,11 +223,18 @@ xmpp_chat_message_new (ChattyXmppChat    *self,
     chatty_message_set_files (message, g_list_append (NULL, file));
   }
 
-  /* Sent messages change their state as they are delivered and read */
-  if (outgoing)
+  chatty_message_set_error_text (message, chatty_dino_message_get_error_text (dino_message));
+
+  /* Sent messages change their state as they are delivered and read.
+   * Why a message failed may get known after it was marked as failed. */
+  if (outgoing) {
     g_signal_connect_object (dino_message, "notify::state",
                              G_CALLBACK (xmpp_chat_message_state_changed_cb),
                              message, G_CONNECT_SWAPPED);
+    g_signal_connect_object (dino_message, "notify::error-text",
+                             G_CALLBACK (xmpp_chat_message_state_changed_cb),
+                             message, G_CONNECT_SWAPPED);
+  }
 
   return message;
 }

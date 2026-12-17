@@ -597,6 +597,31 @@ test_xmpp_live_chat (void)
     chatty_dino_conversation_close (chat);
   }
 
+  /* A message the server can't deliver fails, and we get to know why */
+  {
+    g_autoptr(ChattyDinoConversation) chat = NULL;
+    g_autoptr(ChattyDinoMessage) bounced = NULL;
+    g_autofree char *nobody = NULL;
+    g_autofree char *text = NULL;
+
+    nobody = g_strdup_printf ("nobody-%s@%s", run_id, strchr (user_a, '@') + 1);
+    text = g_strdup_printf ("Is anybody there? (%s)", run_id);
+
+    chat = chatty_dino_account_start_chat (alice, nobody, &error);
+    g_assert_no_error (error);
+    chatty_dino_conversation_set_encrypted (chat, FALSE);
+    send_text (chat, text);
+
+    bounced = wait_for_message (alice, nobody, text);
+    state_wait.message = bounced;
+    state_wait.state = CHATTY_DINO_MESSAGE_STATE_FAILED;
+    wait_until (message_has_state, &state_wait, "delivery error");
+    g_assert_nonnull (chatty_dino_message_get_error_text (bounced));
+    g_assert_cmpstr (chatty_dino_message_get_error_text (bounced), !=, "");
+
+    chatty_dino_conversation_close (chat);
+  }
+
   /* Closing removes the chat from the list */
   chatty_dino_conversation_close (alice_chat);
   {

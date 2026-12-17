@@ -137,6 +137,17 @@ public class Conversation : Object {
         update_unread();
     }
 
+    /* The server or the recipient's server refused a message we sent */
+    internal void on_delivery_error(Dino.Entities.Message dino_message, string text) {
+        for (uint i = messages.get_n_items(); i > 0; i--) {
+            var message = (Message) messages.get_item(i - 1);
+            if (message.dino_message_id == dino_message.id) {
+                message.set_delivery_error(text);
+                return;
+            }
+        }
+    }
+
     internal void update_unread() {
         int count = client.stream_interactor.get_module(Dino.ChatInteraction.IDENTITY).get_num_unread(dino);
         if (count != unread_count) unread_count = count;
