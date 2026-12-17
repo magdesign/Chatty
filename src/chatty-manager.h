@@ -63,6 +63,15 @@ gboolean        chatty_manager_set_uri                (ChattyManager      *self,
                                                        const char         *uri,
                                                        const char         *name);
 ChattyHistory  *chatty_manager_get_history            (ChattyManager      *self);
+void            chatty_manager_add_xmpp_account_async (ChattyManager      *self,
+                                                       const char         *username,
+                                                       const char         *password,
+                                                       GCancellable       *cancellable,
+                                                       GAsyncReadyCallback callback,
+                                                       gpointer            user_data);
+ChattyAccount  *chatty_manager_add_xmpp_account_finish (ChattyManager     *self,
+                                                        GAsyncResult      *result,
+                                                        GError           **error);
 gpointer        chatty_manager_matrix_client_new      (ChattyManager      *self);
 gboolean        chatty_manager_has_matrix_with_id     (ChattyManager *self,
                                                          const char    *user_id);

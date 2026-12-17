@@ -27,6 +27,8 @@
 #include "chatty-chat.h"
 #include "chatty-history.h"
 #include "chatty-matrix.h"
+#include "chatty-xmpp.h"
+#include "chatty-xmpp-account.h"
 #include "chatty-manager.h"
 #include "chatty-log.h"
 
@@ -53,6 +55,7 @@ struct _ChattyManager
   GtkSortListModel    *sorted_chat_list;
 
   ChattyMatrix    *matrix;
+  ChattyXmpp      *xmpp;
   /* We have exactly one MM account */
   ChattyMmAccount *mm_account;
 
@@ -194,6 +197,7 @@ chatty_manager_finalize (GObject *object)
 
   g_clear_object (&self->history);
   g_clear_object (&self->matrix);
+  g_clear_object (&self->xmpp);
 
   G_OBJECT_CLASS (chatty_manager_parent_class)->finalize (object);
 }
@@ -358,6 +362,17 @@ chatty_manager_load (ChattyManager *self)
                              chatty_matrix_get_chat_list (self->matrix));
   chatty_matrix_load (self->matrix);
 
+  /* XMPP Setup */
+  self->xmpp = chatty_xmpp_new (self->disable_auto_login);
+  manager_add_to_flat_model (self->accounts,
+                             chatty_xmpp_get_account_list (self->xmpp));
+  manager_add_to_flat_model (self->chat_list,
+                             chatty_xmpp_get_chat_list (self->xmpp));
+  g_signal_connect_object (self->xmpp, "notify::connected",
+                           G_CALLBACK (manager_mm_account_changed_cb), self,
+                           G_CONNECT_SWAPPED);
+  chatty_xmpp_load (self->xmpp);
+
   accounts = g_list_store_new (CHATTY_TYPE_ACCOUNT);
   g_list_store_append (accounts, self->mm_account);
   manager_add_to_flat_model (self->accounts, G_LIST_MODEL (accounts));
@@ -426,6 +441,9 @@ chatty_manager_get_active_protocols (ChattyManager *self)
   if (chatty_account_get_status (CHATTY_ACCOUNT (self->mm_account)) == CHATTY_CONNECTED)
     protocols = protocols | CHATTY_PROTOCOL_MMS_SMS;
 
+  if (self->xmpp && chatty_xmpp_is_connected (self->xmpp))
+    protocols = protocols | CHATTY_PROTOCOL_XMPP;
+
   return protocols;
 }
 
@@ -444,7 +462,7 @@ manager_delete_account_cb (GObject      *object,
                            gpointer      user_data)
 {
   ChattyManager *self;
-  ChattyMaAccount *account;
+  ChattyAccount *account;
   g_autoptr(GTask) task = user_data;
   GError *error = NULL;
   gboolean success = FALSE;
@@ -459,6 +477,8 @@ manager_delete_account_cb (GObject      *object,
 
   if (CHATTY_IS_MA_ACCOUNT (account))
     success = chatty_matrix_delete_account_finish (self->matrix, result, &error);
+  else if (CHATTY_IS_XMPP_ACCOUNT (account))
+    success = chatty_xmpp_delete_account_finish (self->xmpp, result, &error);
 
   if (error)
     g_task_return_error (task, error);
@@ -485,6 +505,10 @@ chatty_manager_delete_account_async (ChattyManager       *self,
     chatty_matrix_delete_account_async (self->matrix, account, cancellable,
                                         manager_delete_account_cb,
                                         g_steal_pointer (&task));
+  else if (CHATTY_IS_XMPP_ACCOUNT (account))
+    chatty_xmpp_delete_account_async (self->xmpp, account, cancellable,
+                                      manager_delete_account_cb,
+                                      g_steal_pointer (&task));
   else
     g_return_if_reached ();
 }
@@ -581,6 +605,9 @@ chatty_manager_find_account_with_name (ChattyManager  *self,
   if (protocol & CHATTY_PROTOCOL_MATRIX)
     return chatty_matrix_find_account_with_name (self->matrix, account_id);
 
+  if (protocol & CHATTY_PROTOCOL_XMPP && self->xmpp)
+    return chatty_xmpp_find_account_with_name (self->xmpp, account_id);
+
   return NULL;
 }
 
@@ -598,6 +625,9 @@ chatty_manager_find_chat_with_name (ChattyManager  *self,
 
   if (protocol == CHATTY_PROTOCOL_MATRIX)
     return chatty_matrix_find_chat_with_name (self->matrix, protocol, account_id, chat_id);
+
+  if (protocol == CHATTY_PROTOCOL_XMPP && self->xmpp)
+    return chatty_xmpp_find_chat_with_name (self->xmpp, account_id, chat_id);
 
   return NULL;
 }
@@ -671,6 +701,87 @@ chatty_manager_open_chat (ChattyManager *self,
   g_return_if_fail (CHATTY_IS_CHAT (chat));
 
   g_signal_emit (self, signals[OPEN_CHAT], 0, chat);
+}
+
+static void
+manager_add_xmpp_account_cb (GObject      *object,
+                             GAsyncResult *result,
+                             gpointer      user_data)
+{
+  ChattyManager *self;
+  g_autoptr(GTask) task = user_data;
+  ChattyAccount *account;
+  GError *error = NULL;
+
+  g_assert (G_IS_TASK (task));
+
+  self = g_task_get_source_object (task);
+  g_assert (CHATTY_IS_MANAGER (self));
+
+  account = chatty_xmpp_add_account_finish (self->xmpp, result, &error);
+
+  if (error) {
+    g_task_return_error (task, error);
+    return;
+  }
+
+  if (!self->disable_auto_login)
+    chatty_account_set_enabled (account, TRUE);
+
+  g_task_return_pointer (task, account, g_object_unref);
+}
+
+/**
+ * chatty_manager_add_xmpp_account_async:
+ * @self: A #ChattyManager
+ * @username: The XMPP address of the account
+ * @password: The password of the account
+ * @cancellable: (nullable): A #GCancellable
+ * @callback: A #GAsyncReadyCallback
+ * @user_data: The user data for @callback
+ *
+ * Add an XMPP account and enable it unless auto login
+ * is disabled.
+ */
+void
+chatty_manager_add_xmpp_account_async (ChattyManager       *self,
+                                       const char          *username,
+                                       const char          *password,
+                                       GCancellable        *cancellable,
+                                       GAsyncReadyCallback  callback,
+                                       gpointer             user_data)
+{
+  GTask *task;
+
+  g_return_if_fail (CHATTY_IS_MANAGER (self));
+  g_return_if_fail (username && *username);
+  g_return_if_fail (password && *password);
+  g_return_if_fail (self->xmpp);
+
+  task = g_task_new (self, cancellable, callback, user_data);
+  g_task_set_source_tag (task, chatty_manager_add_xmpp_account_async);
+
+  chatty_xmpp_add_account_async (self->xmpp, username, password, cancellable,
+                                 manager_add_xmpp_account_cb, task);
+}
+
+/**
+ * chatty_manager_add_xmpp_account_finish:
+ * @self: A #ChattyManager
+ * @result: A #GAsyncResult
+ * @error: (nullable): A #GError
+ *
+ * Returns: (transfer full): The new account or %NULL on error.
+ */
+ChattyAccount *
+chatty_manager_add_xmpp_account_finish (ChattyManager  *self,
+                                        GAsyncResult   *result,
+                                        GError        **error)
+{
+  g_return_val_if_fail (CHATTY_IS_MANAGER (self), NULL);
+  g_return_val_if_fail (G_IS_TASK (result), NULL);
+
+  return g_task_propagate_pointer (G_TASK (result), error);
 }
 
 gpointer
