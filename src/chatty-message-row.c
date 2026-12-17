@@ -39,6 +39,7 @@ struct _ChattyMessageRow
   GtkWidget  *message_body;
 
   GtkWidget  *footer_label;
+  GtkWidget  *error_label;
 
   GtkWidget  *content;
 
@@ -191,7 +192,7 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
 {
   g_autofree char *time_str = NULL;
   g_autofree char *footer = NULL;
-  const char *status_str = "", *time_signal;
+  const char *status_str = "", *time_signal, *error_text;
   ChattyMsgStatus status;
   time_t time_stamp;
 
@@ -206,6 +207,12 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
   }
 
   status = chatty_message_get_status (self->message);
+
+  /* Tell why sending failed, if we know */
+  error_text = chatty_message_get_error_text (self->message);
+  gtk_widget_set_visible (self->error_label,
+                          status == CHATTY_STATUS_SENDING_FAILED && error_text && *error_text);
+  gtk_label_set_text (GTK_LABEL (self->error_label), error_text ? error_text : "");
 
   if (status == CHATTY_STATUS_SENDING_FAILED)
     status_str = "<span color='red'> x</span>";
@@ -443,6 +450,7 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, message_title);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, message_body);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, footer_label);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, error_label);
 
   gtk_widget_class_install_action (widget_class, "win.copy-text", NULL, chatty_message_row_copy_message_text);
   gtk_widget_class_install_action (widget_class, "win.delete-message", NULL, chatty_message_row_delete_message);

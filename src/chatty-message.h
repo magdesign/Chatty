@@ -45,6 +45,9 @@ gboolean            chatty_message_get_encrypted   (ChattyMessage      *self);
 GList              *chatty_message_get_files       (ChattyMessage      *self);
 void                chatty_message_set_files       (ChattyMessage      *self,
                                                     GList              *files);
+const char         *chatty_message_get_error_text  (ChattyMessage      *self);
+void                chatty_message_set_error_text  (ChattyMessage      *self,
+                                                    const char         *error_text);
 const char         *chatty_message_get_uid         (ChattyMessage      *self);
 void                chatty_message_set_uid         (ChattyMessage      *self,
                                                     const char         *uid);

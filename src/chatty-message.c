@@ -38,6 +38,7 @@ struct _ChattyMessage
   char            *subject;
   char            *message;
   char            *uid;
+  char            *error_text;
   CmEvent         *cm_event;
 
   GList           *files;
@@ -73,6 +74,7 @@ chatty_message_finalize (GObject *object)
   g_free (self->message);
   g_free (self->subject);
   g_free (self->uid);
+  g_free (self->error_text);
   g_free (self->user_name);
 
   if (self->files)
@@ -382,6 +384,45 @@ chatty_message_set_files (ChattyMessage *self,
   g_return_if_fail (!self->files);
 
   self->files = files;
+}
+
+/**
+ * chatty_message_get_error_text:
+ * @self: A #ChattyMessage
+ *
+ * Returns: (nullable): Why sending the message failed, if
+ * it failed and the reason is known.
+ */
+const char *
+chatty_message_get_error_text (ChattyMessage *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MESSAGE (self), NULL);
+
+  return self->error_text;
+}
+
+/**
+ * chatty_message_set_error_text:
+ * @self: A #ChattyMessage
+ * @error_text: (nullable): The reason sending failed
+ *
+ * Set why sending the message failed.  It's shown along
+ * with the message when its status is
+ * %CHATTY_STATUS_SENDING_FAILED.
+ */
+void
+chatty_message_set_error_text (ChattyMessage *self,
+                               const char    *error_text)
+{
+  g_return_if_fail (CHATTY_IS_MESSAGE (self));
+
+  if (g_strcmp0 (self->error_text, error_text) == 0)
+    return;
+
+  g_free (self->error_text);
+  self->error_text = g_strdup (error_text);
+
+  g_signal_emit (self, signals[UPDATED], 0);
 }
 
 const char *
