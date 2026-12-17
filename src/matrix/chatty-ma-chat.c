@@ -51,9 +51,23 @@ struct _ChattyMaChat
   guint          history_is_loading : 1;
 
   guint          buddy_typing : 1;
+
+  /* A room without picture of the user and one other person shows the
+   * picture of that person */
+  ChattyMaBuddy  *other_buddy;
+  guint          avatar_loading : 1;
+  guint          no_room_avatar : 1;
+  guint          members_requested : 1;
 };
 
 G_DEFINE_TYPE (ChattyMaChat, chatty_ma_chat, CHATTY_TYPE_CHAT)
+
+enum {
+  OTHER_BUDDY_CHANGED,
+  N_SIGNALS
+};
+
+static guint signals[N_SIGNALS];
 
 /* Private */
 CmStatus cm_room_get_status (CmRoom *self);
@@ -788,6 +802,63 @@ chatty_ma_chat_get_users (ChattyChat *chat)
 }
 
 static void
+ma_chat_other_avatar_changed_cb (ChattyMaChat *self)
+{
+  g_assert (CHATTY_IS_MA_CHAT (self));
+
+  if (!self->avatar && self->no_room_avatar)
+    g_signal_emit_by_name (self, "avatar-changed", 0);
+}
+
+/* Who to take the picture from, if anybody */
+static void
+ma_chat_update_other_buddy (ChattyMaChat *self)
+{
+  g_autoptr(ChattyMaBuddy) other = NULL;
+  GListModel *buddies;
+
+  g_assert (CHATTY_IS_MA_CHAT (self));
+
+  buddies = G_LIST_MODEL (self->buddy_list);
+
+  /* Only if it's the user and one other person: in a group nobody stands
+   * for the room */
+  if (self->cm_client && g_list_model_get_n_items (buddies) == 2) {
+    const char *own_id = cm_client_get_user_id (self->cm_client);
+    guint n_others = 0;
+
+    for (guint i = 0; i < 2; i++) {
+      g_autoptr(ChattyMaBuddy) buddy = g_list_model_get_item (buddies, i);
+
+      if (g_strcmp0 (chatty_item_get_username (CHATTY_ITEM (buddy)), own_id) != 0) {
+        g_set_object (&other, buddy);
+        n_others++;
+      }
+    }
+
+    if (n_others != 1)
+      g_clear_object (&other);
+  }
+
+  if (other == self->other_buddy)
+    return;
+
+  if (self->other_buddy)
+    g_signal_handlers_disconnect_by_func (self->other_buddy,
+                                          ma_chat_other_avatar_changed_cb, self);
+
+  g_set_object (&self->other_buddy, other);
+
+  if (self->other_buddy)
+    g_signal_connect_object (self->other_buddy, "avatar-changed",
+                             G_CALLBACK (ma_chat_other_avatar_changed_cb),
+                             self, G_CONNECT_SWAPPED);
+
+  ma_chat_other_avatar_changed_cb (self);
+  g_signal_emit (self, signals[OTHER_BUDDY_CHANGED], 0);
+}
+
+static void
 ma_chat_get_avatar_cb (GObject      *object,
                        GAsyncResult *result,
                        gpointer      user_data)
@@ -796,21 +867,38 @@ ma_chat_get_avatar_cb (GObject      *object,
   g_autoptr(GInputStream) stream = NULL;
   g_autoptr(GError) error = NULL;
 
+  self->avatar_loading = FALSE;
+
   if (self->avatar)
     return;
 
   stream = cm_room_get_avatar_finish (self->cm_room, result, &error);
 
-  if (error || !stream)
+  if (error)
     return;
 
+  /* The room has no picture of its own, take the one of the other person
+   * if it's a chat of two */
+  if (!stream) {
+    gboolean changed = !self->no_room_avatar;
+
+    self->no_room_avatar = TRUE;
+    chatty_ma_chat_load_members (self);
+
+    if (changed && self->other_buddy)
+      g_signal_emit_by_name (self, "avatar-changed", 0);
+    return;
+  }
+
   self->avatar = gdk_pixbuf_new_from_stream_at_scale (stream, 192, -1, TRUE, NULL, &error);
-  if (self->avatar)
+  if (self->avatar) {
+    self->no_room_avatar = FALSE;
     g_signal_emit_by_name (self, "avatar-changed", 0);
-  else
+  } else {
     CHATTY_WARNING (chatty_ma_chat_get_chat_name (CHATTY_CHAT (self)),
                     "Could not get avatar '%s' for matrix chat:",
                     error->message);
+  }
 }
 
 static GdkPixbuf *
@@ -823,9 +911,17 @@ chatty_ma_chat_get_avatar (ChattyItem *item)
   if (self->avatar)
     return self->avatar;
 
-  cm_room_get_avatar_async (self->cm_room, NULL,
-                            ma_chat_get_avatar_cb,
-                            g_object_ref (self));
+  /* Also if the room had no picture the last time: it may have one by
+   * now, and nothing tells when the room learns about it */
+  if (!self->avatar_loading) {
+    self->avatar_loading = TRUE;
+    cm_room_get_avatar_async (self->cm_room, NULL,
+                              ma_chat_get_avatar_cb,
+                              g_object_ref (self));
+  }
+
+  if (self->no_room_avatar && self->other_buddy)
+    return chatty_item_get_avatar (CHATTY_ITEM (self->other_buddy));
 
   return NULL;
 }
@@ -840,6 +936,7 @@ chatty_ma_chat_finalize (GObject *object)
   g_clear_object (&self->message_list);
   g_clear_object (&self->buddy_list);
   g_clear_object (&self->avatar);
+  g_clear_object (&self->other_buddy);
 
   g_free (self->room_name);
   g_free (self->room_id);
@@ -862,6 +959,21 @@ chatty_ma_chat_class_init (ChattyMaChatClass *klass)
   item_class->set_state = chatty_ma_chat_set_state;
   item_class->get_protocols = chatty_ma_chat_get_protocols;
   item_class->get_avatar = chatty_ma_chat_get_avatar;
+
+  /**
+   * ChattyMaChat::other-buddy-changed:
+   * @self: A #ChattyMaChat
+   *
+   * Emitted when chatty_ma_chat_get_other_buddy() changed: the
+   * chat became one of the user and one other person, or it's
+   * no longer one.
+   */
+  signals[OTHER_BUDDY_CHANGED] =
+    g_signal_new ("other-buddy-changed",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0, NULL, NULL, NULL,
+                  G_TYPE_NONE, 0);
 
   chat_class->is_im = chatty_ma_chat_is_im;
   chat_class->get_chat_state = chatty_ma_chat_get_chat_state;
@@ -912,7 +1024,9 @@ ma_chat_name_changed_cb (ChattyMaChat *self)
 {
   g_assert (CHATTY_IS_MA_CHAT (self));
 
+  /* The room may have a picture now, or none anymore: ask again */
   g_clear_object (&self->avatar);
+  self->no_room_avatar = FALSE;
   g_object_notify (G_OBJECT (self), "name");
   g_signal_emit_by_name (self, "avatar-changed", 0);
 }
@@ -962,6 +1076,8 @@ joined_members_changed_cb (ChattyMaChat *self,
 
   g_list_store_splice (self->buddy_list, position, removed,
                        items ? items->pdata : NULL, added);
+
+  ma_chat_update_other_buddy (self);
 }
 
 static void
@@ -1091,6 +1207,45 @@ chatty_ma_chat_set_data (ChattyMaChat  *self,
 
   g_set_weak_pointer (&self->account, account);
   g_set_object (&self->cm_client, client);
+
+  /* Who the other one in the chat is depends on who we are */
+  ma_chat_update_other_buddy (self);
+}
+
+/**
+ * chatty_ma_chat_get_other_buddy:
+ * @self: A #ChattyMaChat
+ *
+ * Returns: (transfer none) (nullable): The other person if @self is
+ * a chat of the user and one other person, as far as the members of
+ * the chat are known.  See chatty_ma_chat_load_members().
+ */
+ChattyItem *
+chatty_ma_chat_get_other_buddy (ChattyMaChat *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MA_CHAT (self), NULL);
+
+  return self->other_buddy ? CHATTY_ITEM (self->other_buddy) : NULL;
+}
+
+/**
+ * chatty_ma_chat_load_members:
+ * @self: A #ChattyMaChat
+ *
+ * Ask the server who is in the chat, once.  The members
+ * aren't known until somebody asks for them.
+ */
+void
+chatty_ma_chat_load_members (ChattyMaChat *self)
+{
+  g_return_if_fail (CHATTY_IS_MA_CHAT (self));
+
+  if (self->members_requested ||
+      cm_room_get_status (self->cm_room) != CM_STATUS_JOIN)
+    return;
+
+  self->members_requested = TRUE;
+  cm_room_load_joined_members_async (self->cm_room, NULL, NULL, NULL);
 }
 
 gboolean
