@@ -30,6 +30,7 @@
 #undef G_LOG_DOMAIN
 
 #include <glib.h>
+#include <glib/gstdio.h>
 #include <gio/gio.h>
 
 #include "chatty-dino.h"
@@ -300,6 +301,60 @@ message_has_state (gpointer user_data)
   return chatty_dino_message_get_state (wait->message) == wait->state;
 }
 
+typedef struct {
+  ChattyDinoAccount *account;
+  const char        *jid;
+  const char        *file_name;
+  ChattyDinoMessage *message;
+} FileWait;
+
+static gboolean
+has_file (gpointer user_data)
+{
+  FileWait *wait = user_data;
+  g_autoptr(ChattyDinoConversation) conversation = NULL;
+  GListModel *messages;
+  guint n_items;
+
+  conversation = find_conversation (wait->account, wait->jid);
+  if (!conversation)
+    return FALSE;
+
+  messages = G_LIST_MODEL (chatty_dino_conversation_get_messages (conversation));
+  n_items = g_list_model_get_n_items (messages);
+
+  for (guint i = 0; i < n_items; i++) {
+    g_autoptr(ChattyDinoMessage) message = g_list_model_get_item (messages, i);
+
+    if (chatty_dino_message_get_is_file (message) &&
+        g_strcmp0 (chatty_dino_message_get_file_name (message), wait->file_name) == 0) {
+      g_set_object (&wait->message, message);
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+/* Wait until @account has the file @file_name in the chat with @jid */
+static ChattyDinoMessage *
+wait_for_file (ChattyDinoAccount *account,
+               const char        *jid,
+               const char        *file_name)
+{
+  FileWait wait = { account, jid, file_name, NULL };
+
+  wait_until (has_file, &wait, file_name);
+
+  return wait.message;
+}
+
+static gboolean
+file_is_complete (gpointer user_data)
+{
+  return chatty_dino_message_get_file_state (user_data) == CHATTY_DINO_FILE_STATE_COMPLETE;
+}
+
 static gboolean
 conversation_is_read (gpointer user_data)
 {
@@ -444,6 +499,52 @@ test_xmpp_live_chat (void)
   reply = wait_for_message (alice, user_b, hello_alice);
   g_assert_true (chatty_dino_message_get_encrypted (reply));
   g_assert_false (chatty_dino_message_get_outgoing (reply));
+
+  /* Files are encrypted like text.  Bob has to ask for the download as
+   * Alice isn't one of his contacts. */
+  {
+    g_autoptr(ChattyDinoMessage) sent_file = NULL;
+    g_autoptr(ChattyDinoMessage) received_file = NULL;
+    g_autoptr(GAsyncResult) result = NULL;
+    g_autoptr(GFile) file = NULL;
+    g_autofree char *file_name = NULL;
+    g_autofree char *path = NULL;
+    g_autofree char *received_path = NULL;
+    g_autofree char *content = NULL;
+    const char *file_content = "The content of the file\n";
+
+    file_name = g_strdup_printf ("chatty-%s.txt", run_id);
+    path = g_build_filename (g_get_tmp_dir (), file_name, NULL);
+    g_file_set_contents (path, file_content, -1, &error);
+    g_assert_no_error (error);
+    file = g_file_new_for_path (path);
+
+    chatty_dino_conversation_send_file (alice_chat, file, async_result_cb, &result);
+    wait_until (has_result, &result, "sending file");
+    chatty_dino_conversation_send_file_finish (alice_chat, result, &error);
+    g_assert_no_error (error);
+
+    sent_file = wait_for_file (alice, user_b, file_name);
+    g_assert_true (chatty_dino_message_get_outgoing (sent_file));
+    g_assert_true (chatty_dino_message_get_encrypted (sent_file));
+    wait_until (file_is_complete, sent_file, "uploading file");
+
+    received_file = wait_for_file (bob, user_a, file_name);
+    g_assert_false (chatty_dino_message_get_outgoing (received_file));
+    g_assert_true (chatty_dino_message_get_encrypted (received_file));
+    g_assert_cmpint (chatty_dino_message_get_file_state (received_file), !=, CHATTY_DINO_FILE_STATE_COMPLETE);
+
+    chatty_dino_message_download_file (received_file);
+    wait_until (file_is_complete, received_file, "downloading file");
+
+    received_path = chatty_dino_message_get_file_path (received_file);
+    g_assert_nonnull (received_path);
+    g_file_get_contents (received_path, &content, NULL, &error);
+    g_assert_no_error (error);
+    g_assert_cmpstr (content, ==, file_content);
+
+    g_unlink (path);
+  }
 
   /* Unencrypted messages work when the user turns encryption off */
   chatty_dino_conversation_set_encrypted (alice_chat, FALSE);

@@ -80,7 +80,11 @@ public class Conversation : Object {
         if (message_item != null) {
             return new Message.from_message_item(client.stream_interactor, message_item);
         }
-        /* Files and calls aren't handled */
+        var file_item = item as Dino.FileItem;
+        if (file_item != null) {
+            return new Message.from_file_item(client, file_item);
+        }
+        /* Calls and groups of files aren't handled */
         return null;
     }
 
@@ -178,19 +182,40 @@ public class Conversation : Object {
     public async void send_text(string text) throws Error {
         if (text.length == 0) return;
 
-        if (encrypted) {
-            var omemo_manager = client.stream_interactor.get_module(Dino.Plugins.Omemo.Manager.IDENTITY);
-            if (!(yield omemo_manager.ensure_get_keys_for_conversation(dino))) {
-                if (is_groupchat) {
-                    throw new IOError.NOT_SUPPORTED(_("A member of the group chat can't receive encrypted messages. Turn off encryption in the chat details to send unencrypted messages."));
-                }
-                /* TRANSLATORS: %s is the name of a contact */
-                throw new IOError.NOT_SUPPORTED(_("%s can't receive encrypted messages. Turn off encryption in the chat details to send unencrypted messages.").printf(name));
-            }
-            /* The user may have turned encryption off while we were asking */
-        }
+        yield check_can_encrypt();
 
         Dino.send_message(dino, text, 0, null, new Gee.ArrayList<Xmpp.Xep.MessageMarkup.Span>());
+    }
+
+    /* In an encrypted conversation, throw if a recipient can't decrypt */
+    private async void check_can_encrypt() throws Error {
+        if (!encrypted) return;
+
+        var omemo_manager = client.stream_interactor.get_module(Dino.Plugins.Omemo.Manager.IDENTITY);
+        if (yield omemo_manager.ensure_get_keys_for_conversation(dino)) return;
+
+        if (is_groupchat) {
+            throw new IOError.NOT_SUPPORTED(_("A member of the group chat can't receive encrypted messages. Turn off encryption in the chat details to send unencrypted messages."));
+        }
+        /* TRANSLATORS: %s is the name of a contact */
+        throw new IOError.NOT_SUPPORTED(_("%s can't receive encrypted messages. Turn off encryption in the chat details to send unencrypted messages.").printf(name));
+    }
+
+    /**
+     * Send @file. Like text it's encrypted if the conversation is, and
+     * refused if a recipient can't decrypt it. The file shows up in
+     * `messages`, its state tells whether the upload worked.
+     */
+    public async void send_file(File file) throws Error {
+        yield check_can_encrypt();
+
+        var file_manager = client.stream_interactor.get_module(Dino.FileManager.IDENTITY);
+        if (!(yield file_manager.is_upload_available(dino))) {
+            throw new IOError.NOT_SUPPORTED(_("The server of your account doesn't allow sending files"));
+        }
+
+        /* Returns when the upload is done, which nobody has to wait for */
+        file_manager.send_file.begin(file, dino);
     }
 
     /**

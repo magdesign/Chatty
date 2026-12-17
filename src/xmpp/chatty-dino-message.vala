@@ -16,11 +16,23 @@ public enum MessageState {
     FAILED
 }
 
+public enum FileState {
+    /* The message is no file */
+    NONE,
+    /* A received file that has to be downloaded with download_file() */
+    PENDING,
+    TRANSFERRING,
+    COMPLETE,
+    FAILED
+}
+
 /**
- * A text message of a conversation.
+ * A text message or a file of a conversation.
  */
 public class Message : Object {
     internal Dino.ContentItem item;
+    private weak Client? client;
+    private Dino.Entities.FileTransfer? file_transfer;
 
     /** Unique within the conversation */
     public string uid { owned get { return item.id.to_string(); } }
@@ -34,6 +46,31 @@ public class Message : Object {
     public string sender { owned get { return item.jid.to_string(); } }
     /** What to show as name of the sender */
     public string sender_name { get; private set; default = ""; }
+
+    public bool is_file { get { return file_transfer != null; } }
+    public FileState file_state { get; private set; default = FileState.NONE; }
+    public string? file_name { get { return file_transfer != null ? file_transfer.file_name : null; } }
+    public string? file_mime_type {
+        owned get {
+            if (file_transfer == null || file_transfer.content_type == null) return null;
+            return file_transfer.content_type.get_mime_type();
+        }
+    }
+    /** The size in bytes or -1 if it's not known */
+    public int64 file_size { get { return file_transfer != null ? file_transfer.size : -1; } }
+    public int file_width { get { return file_transfer != null ? file_transfer.width : -1; } }
+    public int file_height { get { return file_transfer != null ? file_transfer.height : -1; } }
+    /**
+     * Where the file is stored locally. It's there once file_state is
+     * COMPLETE, for sent files right away.
+     */
+    public string? file_path {
+        owned get {
+            if (file_transfer == null) return null;
+            File? file = file_transfer.get_file();
+            return file != null ? file.get_path() : null;
+        }
+    }
 
     /* Messages are only created from libdino's content items */
     private Message() {
@@ -51,11 +88,64 @@ public class Message : Object {
         message_item.notify["mark"].connect(update_state);
     }
 
+    internal Message.from_file_item(Client client, Dino.FileItem file_item) {
+        this.item = file_item;
+        this.client = client;
+        this.file_transfer = file_item.file_transfer;
+
+        this.outgoing = file_transfer.direction == Dino.Entities.FileTransfer.DIRECTION_SENT;
+        this.sender_name = Dino.get_participant_display_name(client.stream_interactor, file_item.conversation, file_item.jid);
+
+        update_state();
+        update_file_state();
+        file_item.notify["mark"].connect(update_state);
+        file_transfer.notify["state"].connect(update_file_state);
+        file_transfer.notify["path"].connect(() => notify_property("file-path"));
+    }
+
+    /**
+     * Download a received file whose file_state is PENDING or FAILED.
+     * libdino downloads small files of contacts on its own.
+     */
+    public void download_file() {
+        if (file_transfer == null || client == null || outgoing) return;
+        if (file_state != FileState.PENDING && file_state != FileState.FAILED) return;
+
+        client.stream_interactor.get_module(Dino.FileManager.IDENTITY).download_file.begin(file_transfer);
+    }
+
+    private void update_file_state() {
+        FileState new_state;
+
+        switch (file_transfer.state) {
+            case Dino.Entities.FileTransfer.State.COMPLETE:
+                new_state = FileState.COMPLETE;
+                break;
+            case Dino.Entities.FileTransfer.State.IN_PROGRESS:
+                new_state = FileState.TRANSFERRING;
+                break;
+            case Dino.Entities.FileTransfer.State.FAILED:
+                new_state = FileState.FAILED;
+                break;
+            default:
+                new_state = FileState.PENDING;
+                break;
+        }
+
+        if (new_state != file_state) file_state = new_state;
+        /* A file that couldn't be uploaded wasn't sent */
+        if (outgoing) update_state();
+    }
+
     private void update_state() {
         MessageState new_state;
 
         if (!outgoing) {
             new_state = MessageState.RECEIVED;
+        } else if (file_transfer != null && file_transfer.state == Dino.Entities.FileTransfer.State.FAILED) {
+            new_state = MessageState.FAILED;
+        } else if (file_transfer != null && file_transfer.state != Dino.Entities.FileTransfer.State.COMPLETE) {
+            new_state = MessageState.SENDING;
         } else {
             switch (item.mark) {
                 case Dino.Entities.Message.Marked.UNSENT:
