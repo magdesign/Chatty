@@ -1,0 +1,36 @@
+From 1a1f1db12d7e5b274d5963b78d1a85b4f3e1fbbf Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 00:26:47 +0200
+Subject: [PATCH] libdino: Don't fetch history pages without a stream
+
+Fetching the history of a conversation takes several requests. If
+the account went offline between two of them there was no stream
+anymore, which ended in failed assertions in xmpp-vala. Treat it as
+the error it is, like a failed request.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ libdino/src/service/history_sync.vala | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/libdino/src/service/history_sync.vala b/libdino/src/service/history_sync.vala
+index a7a99d2d..e8a3b0f1 100644
+--- a/libdino/src/service/history_sync.vala
++++ b/libdino/src/service/history_sync.vala
+@@ -381,7 +381,12 @@ public class Dino.HistorySync {
+      * prev_page_result: null if this is the first page request
+      **/
+     private async PageRequestResult get_mam_page(Account account, Xmpp.MessageArchiveManagement.V2.MamQueryParams query_params, PageRequestResult? prev_page_result, Cancellable? cancellable = null) {
+-        XmppStream stream = stream_interactor.get_stream(account);
++        XmppStream? stream = stream_interactor.get_stream(account);
++        if (stream == null) {
++            // The account went offline, e.g. between two pages
++            return new PageRequestResult(PageResult.Error, new Xmpp.MessageArchiveManagement.QueryResult() { error=true }, null);
++        }
++
+         Xmpp.MessageArchiveManagement.QueryResult query_result = null;
+         if (prev_page_result == null) {
+             query_result = yield Xmpp.MessageArchiveManagement.V2.query_archive(stream, query_params, cancellable);
+-- 
+2.55.0
+
