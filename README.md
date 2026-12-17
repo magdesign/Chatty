@@ -47,6 +47,75 @@ meson setup build # From chatty source directory
 meson compile -C build
 ```
 
+### Fedora Silverblue and other image based Fedora systems (aarch64 phones)
+
+On Fedora Silverblue, Kinoite, the bootc images for phones and the like,
+`/usr` is read-only and there's no compiler. Build in a toolbox and
+either install into your home directory, or make a package and put that
+into the image. This is how it's built for the OnePlus 6 and the Poco F1
+(Fedora 45, aarch64); nothing in it is specific to the architecture.
+
+libdino and libcmatrix are built into Chats from `subprojects/`, with the
+patches in `subprojects/packagefiles/`. meson fetches both, so the first
+`meson setup` needs network access.
+
+``` bash
+toolbox create build
+toolbox enter build
+
+# inside the toolbox
+sudo dnf -y install dnf5-plugins meson ninja-build gcc gcc-c++ vala git patch
+sudo dnf -y builddep chatty
+sudo dnf -y install 'pkgconfig(gee-0.8)' 'pkgconfig(glycin-2)' \
+     'pkgconfig(gnutls)' 'pkgconfig(icu-uc)' 'pkgconfig(libomemo-c)' \
+     'pkgconfig(libsrtp2)' 'pkgconfig(nice)' 'pkgconfig(libsecret-1)' \
+     'pkgconfig(camel-1.2)'
+
+git clone https://github.com/magdesign/Chatty
+cd Chatty
+# A release build: a debug build fails to link against Fedora's
+# libphonenumber (undefined references to abseil)
+meson setup _build --prefix=$HOME/.local/chatty --buildtype=release \
+      -Db_ndebug=true -Dtests=false
+meson compile -C _build
+```
+
+**Into your home directory**, to try it without touching the system:
+
+``` bash
+# still inside the toolbox. The last file is a systemd unit that meson
+# wants in /usr: that fails, and isn't needed to run Chats.
+meson install -C _build || true
+glib-compile-schemas ~/.local/chatty/share/glib-2.0/schemas
+# The system doesn't have libomemo-c, the toolbox does
+mkdir -p ~/.local/chatty/lib64
+cp -a /usr/lib64/libomemo-c.so.0* ~/.local/chatty/lib64/
+exit
+
+# on the system itself
+P=$HOME/.local/chatty
+GSETTINGS_SCHEMA_DIR=$P/share/glib-2.0/schemas \
+XDG_DATA_DIRS=$P/share:/usr/local/share:/usr/share \
+LD_LIBRARY_PATH=$P/lib64 $P/bin/chatty
+```
+
+Quit the Chats of the system first (`chatty --quit`, or `pkill -x chatty`):
+only one can run, and both use the same data in `~/.local/share/chatty`
+and `~/.purple`.
+
+**As a package**, to replace the Chats of the system: `chatty.spec` and
+the scripts to build it in a container are in the `chatty/` folder of
+[magi](https://codeberg.org/magdesign/magi). On a running system the
+result is installed with
+
+``` bash
+sudo rpm-ostree override replace chatty-*.rpm   # then reboot
+```
+
+and for an image it's installed with `dnf` in the Containerfile like any
+other package: its version is higher than the one of Fedora's `chatty`,
+so it replaces that.
+
 ## Running from the source tree
 To run Chatty from source tree (without installing) do:
 
