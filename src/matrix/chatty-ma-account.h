@@ -33,6 +33,8 @@ void              chatty_ma_account_set_homeserver     (ChattyMaAccount *self,
 const char       *chatty_ma_account_get_device_id      (ChattyMaAccount *self);
 const char       *chatty_ma_account_get_access_token   (ChattyMaAccount *self);
 GListModel       *chatty_ma_account_get_chat_list      (ChattyMaAccount *self);
+GListModel       *chatty_ma_account_get_direct_chats   (ChattyMaAccount *self);
+void              chatty_ma_account_load_contacts      (ChattyMaAccount *self);
 void              chatty_ma_account_send_file          (ChattyMaAccount *self,
                                                         ChattyChat      *chat,
                                                         const char      *file_name);

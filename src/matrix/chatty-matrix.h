@@ -27,6 +27,8 @@ gboolean        chatty_matrix_is_enabled              (ChattyMatrix   *self);
 void            chatty_matrix_load                    (ChattyMatrix   *self);
 GListModel     *chatty_matrix_get_account_list       (ChattyMatrix   *self);
 GListModel     *chatty_matrix_get_chat_list          (ChattyMatrix   *self);
+GListModel     *chatty_matrix_get_contact_list       (ChattyMatrix   *self);
+void            chatty_matrix_load_contacts          (ChattyMatrix   *self);
 void            chatty_matrix_delete_account_async   (ChattyMatrix   *self,
                                                       ChattyAccount  *account,
                                                       GCancellable   *cancellable,

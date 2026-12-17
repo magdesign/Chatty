@@ -18,6 +18,7 @@
 #include "chatty-list-row.h"
 #include "chatty-manager.h"
 #include "chatty-contact-list.h"
+#include "chatty-ma-chat.h"
 #include "chatty-xmpp-buddy.h"
 
 #define ITEMS_COUNT 50
@@ -175,6 +176,12 @@ contact_list_filter_item_cb (ChattyItem        *item,
   }
 
   protocols = self->active_protocols & self->filter_protocols;
+
+  /* Matrix isn't one of the active protocols.  Its chats with one other
+   * person are listed as contacts while their account is connected, which
+   * was checked above. */
+  if (CHATTY_IS_MA_CHAT (item))
+    protocols |= self->filter_protocols & CHATTY_PROTOCOL_MATRIX;
 
   return chatty_item_matches (item, self->search_str, protocols, TRUE);
 }

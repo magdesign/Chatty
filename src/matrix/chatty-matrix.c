@@ -32,6 +32,9 @@ struct _ChattyMatrix
   GListStore    *account_list;
   GListStore    *list_of_chat_list;
   GtkFlattenListModel *chat_list;
+  GListStore    *list_of_contact_list;
+  GtkFlattenListModel *contact_list;
+  gboolean       contacts_requested;
 
   CmMatrix      *cm_matrix;
 
@@ -90,6 +93,9 @@ chatty_matrix_finalize (GObject *object)
   ChattyMatrix *self = (ChattyMatrix *)object;
 
   g_list_store_remove_all (self->list_of_chat_list);
+  g_list_store_remove_all (self->list_of_contact_list);
+  g_clear_object (&self->list_of_contact_list);
+  g_clear_object (&self->contact_list);
   g_list_store_remove_all (self->account_list);
 
   g_clear_object (&self->account_list);
@@ -132,6 +138,10 @@ chatty_matrix_init (ChattyMatrix *self)
 
   model = G_LIST_MODEL (self->list_of_chat_list);
   self->chat_list = gtk_flatten_list_model_new (g_object_ref (model));
+
+  self->list_of_contact_list = g_list_store_new (G_TYPE_LIST_MODEL);
+  model = G_LIST_MODEL (self->list_of_contact_list);
+  self->contact_list = gtk_flatten_list_model_new (g_object_ref (model));
 }
 
 ChattyMatrix *
@@ -195,6 +205,10 @@ matrix_client_list_changed_cb (ChattyMatrix *self,
       account = chatty_ma_account_new_from_client (client);
       g_list_store_append (self->list_of_chat_list,
                            chatty_ma_account_get_chat_list (account));
+      g_list_store_append (self->list_of_contact_list,
+                           chatty_ma_account_get_direct_chats (account));
+      if (self->contacts_requested)
+        chatty_ma_account_load_contacts (account);
       g_signal_connect_object (account, "notify::status",
                                G_CALLBACK (matrix_ma_account_changed_cb),
                                self, G_CONNECT_SWAPPED);
@@ -240,6 +254,43 @@ chatty_matrix_get_account_list (ChattyMatrix *self)
   g_return_val_if_fail (CHATTY_IS_MATRIX (self), NULL);
 
   return G_LIST_MODEL (self->account_list);
+}
+
+/**
+ * chatty_matrix_get_contact_list:
+ * @self: A #ChattyMatrix
+ *
+ * Returns: (transfer none): The chats with one other person of all
+ * accounts, see chatty_ma_account_get_direct_chats().  Call
+ * chatty_matrix_load_contacts() to have them all.
+ */
+GListModel *
+chatty_matrix_get_contact_list (ChattyMatrix *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MATRIX (self), NULL);
+
+  return G_LIST_MODEL (self->contact_list);
+}
+
+void
+chatty_matrix_load_contacts (ChattyMatrix *self)
+{
+  guint n_items;
+
+  g_return_if_fail (CHATTY_IS_MATRIX (self));
+
+  if (self->contacts_requested)
+    return;
+
+  self->contacts_requested = TRUE;
+  n_items = g_list_model_get_n_items (G_LIST_MODEL (self->account_list));
+
+  for (guint i = 0; i < n_items; i++) {
+    g_autoptr(ChattyMaAccount) account = NULL;
+
+    account = g_list_model_get_item (G_LIST_MODEL (self->account_list), i);
+    chatty_ma_account_load_contacts (account);
+  }
 }
 
 GListModel *

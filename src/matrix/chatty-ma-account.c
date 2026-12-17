@@ -39,6 +39,9 @@ struct _ChattyMaAccount
   GtkStringObject *device_fp;
 
   GListStore     *chat_list;
+  /* The chats with one other person: what Matrix has for contacts */
+  GListStore     *direct_chats;
+  gboolean        contacts_requested;
   /* The rooms the user is leaving: their chats are gone from the list
    * already while the server still has the user in the room */
   GHashTable     *leaving_rooms;
@@ -468,6 +471,7 @@ chatty_ma_account_finalize (GObject *object)
 
   g_clear_object (&self->device_fp);
   g_clear_object (&self->chat_list);
+  g_clear_object (&self->direct_chats);
   g_clear_pointer (&self->leaving_rooms, g_hash_table_unref);
   g_clear_object (&self->avatar);
 
@@ -507,7 +511,49 @@ static void
 chatty_ma_account_init (ChattyMaAccount *self)
 {
   self->chat_list = g_list_store_new (CHATTY_TYPE_CHAT);
+  self->direct_chats = g_list_store_new (CHATTY_TYPE_CHAT);
   self->leaving_rooms = g_hash_table_new_full (NULL, NULL, g_object_unref, NULL);
+}
+
+/* Whether @chat belongs to the chats with one other person changed */
+static void
+ma_account_update_direct_chat (ChattyMaAccount *self,
+                               ChattyChat      *chat)
+{
+  gboolean is_direct = FALSE, listed;
+  ChattyItem *other;
+  guint position;
+
+  g_assert (CHATTY_IS_MA_ACCOUNT (self));
+  g_assert (CHATTY_IS_MA_CHAT (chat));
+
+  other = chatty_ma_chat_get_other_buddy (CHATTY_MA_CHAT (chat));
+
+  if (other &&
+      chatty_chat_get_chat_state (chat) == CHATTY_CHAT_JOINED &&
+      chatty_utils_get_item_position (G_LIST_MODEL (self->chat_list), chat, NULL)) {
+    const char *name = chatty_item_get_name (CHATTY_ITEM (chat));
+
+    /* A room that was given a name of its own is a room that happens to
+     * have two members.  The chats with somebody are named after them. */
+    is_direct = g_strcmp0 (name, chatty_item_get_name (other)) == 0 ||
+      g_strcmp0 (name, chatty_item_get_username (other)) == 0;
+  }
+
+  listed = chatty_utils_get_item_position (G_LIST_MODEL (self->direct_chats), chat, &position);
+
+  if (is_direct && !listed)
+    g_list_store_append (self->direct_chats, chat);
+  else if (!is_direct && listed)
+    g_list_store_remove (self->direct_chats, position);
+}
+
+static void
+ma_account_chat_name_changed_cb (ChattyMaAccount *self,
+                                 GParamSpec      *pspec,
+                                 ChattyChat      *chat)
+{
+  ma_account_update_direct_chat (self, chat);
 }
 
 /* The room or the key verification @chat is for */
@@ -592,6 +638,9 @@ ma_account_sync_chats (ChattyMaAccount *self)
     } else {
       g_list_store_remove (self->chat_list, i - 1);
     }
+
+    if (CHATTY_IS_MA_CHAT (chat))
+      ma_account_update_direct_chat (self, chat);
   }
 
   for (guint i = 0; i < ordered->len; i++) {
@@ -607,11 +656,22 @@ ma_account_sync_chats (ChattyMaAccount *self)
     } else {
       chat = CHATTY_CHAT (chatty_ma_chat_new_with_room (source));
       chatty_ma_chat_set_data (CHATTY_MA_CHAT (chat), CHATTY_ACCOUNT (self), self->cm_client);
+      g_signal_connect_object (chat, "other-buddy-changed",
+                               G_CALLBACK (ma_account_update_direct_chat),
+                               self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (chat, "notify::name",
+                               G_CALLBACK (ma_account_chat_name_changed_cb),
+                               self, G_CONNECT_SWAPPED);
+      if (self->contacts_requested)
+        chatty_ma_chat_load_members (CHATTY_MA_CHAT (chat));
     }
 
     g_object_set_data (G_OBJECT (chat), "ma-chat-state",
                        GINT_TO_POINTER (chatty_chat_get_chat_state (chat)));
     g_list_store_append (self->chat_list, chat);
+
+    if (CHATTY_IS_MA_CHAT (chat))
+      ma_account_update_direct_chat (self, chat);
   }
 }
 
@@ -779,6 +839,56 @@ chatty_ma_account_get_access_token (ChattyMaAccount *self)
   return "";
 }
 
+
+/**
+ * chatty_ma_account_get_direct_chats:
+ * @self: A #ChattyMaAccount
+ *
+ * Matrix has no contact list.  What comes closest are the chats
+ * of the user with one other person.
+ *
+ * Returns: (transfer none): The joined chats that have one other
+ * member, as far as the members are known.  The items are
+ * #ChattyMaChat.  See chatty_ma_account_load_contacts().
+ */
+GListModel *
+chatty_ma_account_get_direct_chats (ChattyMaAccount *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MA_ACCOUNT (self), NULL);
+
+  return G_LIST_MODEL (self->direct_chats);
+}
+
+/**
+ * chatty_ma_account_load_contacts:
+ * @self: A #ChattyMaAccount
+ *
+ * Ask the server for the members of all chats, to know which
+ * ones are chats with one other person.  That's one request per
+ * chat, so it's only done when somebody wants to see contacts.
+ */
+void
+chatty_ma_account_load_contacts (ChattyMaAccount *self)
+{
+  guint n_items;
+
+  g_return_if_fail (CHATTY_IS_MA_ACCOUNT (self));
+
+  if (self->contacts_requested)
+    return;
+
+  self->contacts_requested = TRUE;
+  n_items = g_list_model_get_n_items (G_LIST_MODEL (self->chat_list));
+
+  for (guint i = 0; i < n_items; i++) {
+    g_autoptr(ChattyChat) chat = NULL;
+
+    chat = g_list_model_get_item (G_LIST_MODEL (self->chat_list), i);
+
+    if (CHATTY_IS_MA_CHAT (chat))
+      chatty_ma_chat_load_members (CHATTY_MA_CHAT (chat));
+  }
+}
 
 GListModel *
 chatty_ma_account_get_chat_list (ChattyMaAccount *self)

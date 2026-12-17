@@ -24,6 +24,7 @@
 #include "chatty-mm-chat.h"
 #include "chatty-chat-list.h"
 #include "chatty-side-bar.h"
+#include "chatty-ma-chat.h"
 #include "chatty-main-view.h"
 #include "chatty-manager.h"
 #include "chatty-utils.h"
@@ -150,7 +151,8 @@ chatty_window_open_item (ChattyWindow *self,
     return;
   }
 
-  if (CHATTY_IS_MM_CHAT (item)) {
+  /* SMS chats, and the Matrix chats that are listed as contacts */
+  if (CHATTY_IS_MM_CHAT (item) || CHATTY_IS_MA_CHAT (item)) {
     chatty_window_open_chat (CHATTY_WINDOW (self), CHATTY_CHAT (item));
   }
 }

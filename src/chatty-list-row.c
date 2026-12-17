@@ -26,6 +26,7 @@
 #include "chatty-list-row.h"
 #include "chatty-contact-provider.h"
 #include "chatty-settings.h"
+#include "chatty-ma-chat.h"
 #include "chatty-xmpp-buddy.h"
 
 struct _ChattyListRow
@@ -167,6 +168,13 @@ chatty_list_row_update (ChattyListRow *self)
 
   } else if (CHATTY_IS_XMPP_BUDDY (self->item)) {
     subtitle = chatty_item_get_username (self->item);
+  } else if (CHATTY_IS_MA_CHAT (self->item) && self->hide_chat_details) {
+    ChattyItem *other;
+
+    /* A Matrix chat with one other person, listed as contact */
+    other = chatty_ma_chat_get_other_buddy (CHATTY_MA_CHAT (self->item));
+    if (other)
+      subtitle = chatty_item_get_username (other);
   } else if (CHATTY_IS_CHAT (self->item) && !self->hide_chat_details) {
     g_autofree char *unread = NULL;
     const char *last_message;

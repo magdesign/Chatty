@@ -360,6 +360,8 @@ chatty_manager_load (ChattyManager *self)
                              chatty_matrix_get_account_list (self->matrix));
   manager_add_to_flat_model (self->chat_list,
                              chatty_matrix_get_chat_list (self->matrix));
+  manager_add_to_flat_model (self->contact_list,
+                             chatty_matrix_get_contact_list (self->matrix));
   chatty_matrix_load (self->matrix);
 
   /* XMPP Setup */
@@ -392,6 +394,11 @@ GListModel *
 chatty_manager_get_contact_list (ChattyManager *self)
 {
   g_return_val_if_fail (CHATTY_IS_MANAGER (self), NULL);
+
+  /* Who the Matrix contacts are is only looked up when somebody wants
+   * to see contacts */
+  if (self->matrix)
+    chatty_matrix_load_contacts (self->matrix);
 
   return G_LIST_MODEL (self->contact_list);
 }
