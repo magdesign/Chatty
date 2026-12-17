@@ -885,6 +885,8 @@ chatty_window_open_chat (ChattyWindow *self,
   adw_navigation_split_view_set_show_content (ADW_NAVIGATION_SPLIT_VIEW (self->split_view), TRUE);
 
   window_set_item (self, chat);
+  /* Not every chat is opened by selecting it in the chat list */
+  chatty_window_enable_per_chat_actions (self, TRUE);
 
   if (chatty_window_get_active_chat (self)) {
     chatty_chat_set_unread_count (chat, 0);
