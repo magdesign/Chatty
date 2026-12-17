@@ -51,3 +51,8 @@ chatty_deps += declare_dependency(
   include_directories: include_directories('.'),
   dependencies: chatty_dino_deps,
 )
+
+libsrc += files([
+  'chatty-xmpp-buddy.c',
+  'chatty-xmpp-chat.c',
+])

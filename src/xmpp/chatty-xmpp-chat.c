@@ -1,0 +1,698 @@
+/* chatty-xmpp-chat.c
+ *
+ * Copyright 2026 The Chatty Authors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#define G_LOG_DOMAIN "chatty-xmpp-chat"
+
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif
+
+#include <glib/gi18n.h>
+
+#include "chatty-application.h"
+#include "chatty-xmpp-buddy.h"
+#include "chatty-xmpp-chat.h"
+#include "chatty-log.h"
+
+/**
+ * SECTION: chatty-xmpp-chat
+ * @title: ChattyXmppChat
+ * @short_description: An XMPP chat with a contact or a group chat
+ *
+ * Wraps a #ChattyDinoConversation of the glue code to libdino
+ * which keeps the history and does the sending and receiving.
+ */
+
+struct _ChattyXmppChat
+{
+  ChattyChat              parent_instance;
+
+  ChattyDinoConversation *conversation;
+  /* Not owned, the account owns the chat */
+  ChattyAccount          *account;
+
+  /* The address of the contact or the group chat */
+  char                   *chat_id;
+  char                   *name;
+
+  GListStore             *message_list;
+  GListStore             *buddy_list;
+  /* The senders of the messages by address */
+  GHashTable             *buddies;
+
+  ChattyItemState         visibility_state;
+};
+
+G_DEFINE_TYPE (ChattyXmppChat, chatty_xmpp_chat, CHATTY_TYPE_CHAT)
+
+static ChattyMsgStatus
+xmpp_chat_get_message_status (ChattyDinoMessage *dino_message)
+{
+  switch (chatty_dino_message_get_state (dino_message)) {
+  case CHATTY_DINO_MESSAGE_STATE_RECEIVED:
+    return CHATTY_STATUS_RECEIVED;
+
+  case CHATTY_DINO_MESSAGE_STATE_SENDING:
+    return CHATTY_STATUS_SENDING;
+
+  case CHATTY_DINO_MESSAGE_STATE_SENT:
+    return CHATTY_STATUS_SENT;
+
+  case CHATTY_DINO_MESSAGE_STATE_DELIVERED:
+    return CHATTY_STATUS_DELIVERED;
+
+  case CHATTY_DINO_MESSAGE_STATE_READ:
+    return CHATTY_STATUS_READ;
+
+  case CHATTY_DINO_MESSAGE_STATE_FAILED:
+    return CHATTY_STATUS_SENDING_FAILED;
+
+  default:
+    g_return_val_if_reached (CHATTY_STATUS_UNKNOWN);
+  }
+}
+
+static void
+xmpp_chat_message_state_changed_cb (ChattyMessage     *message,
+                                    GParamSpec        *pspec,
+                                    ChattyDinoMessage *dino_message)
+{
+  g_assert (CHATTY_IS_MESSAGE (message));
+  g_assert (CHATTY_DINO_IS_MESSAGE (dino_message));
+
+  chatty_message_set_status (message, xmpp_chat_get_message_status (dino_message), 0);
+}
+
+static ChattyItem *
+xmpp_chat_get_sender (ChattyXmppChat    *self,
+                      ChattyDinoMessage *dino_message)
+{
+  g_autofree char *address = NULL;
+  ChattyXmppBuddy *buddy;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  address = chatty_dino_message_get_sender (dino_message);
+  buddy = g_hash_table_lookup (self->buddies, address);
+
+  if (!buddy) {
+    buddy = chatty_xmpp_buddy_new (address, chatty_dino_message_get_sender_name (dino_message));
+    g_hash_table_insert (self->buddies, g_steal_pointer (&address), buddy);
+  }
+
+  return CHATTY_ITEM (buddy);
+}
+
+static ChattyMessage *
+xmpp_chat_message_new (ChattyXmppChat    *self,
+                       ChattyDinoMessage *dino_message)
+{
+  ChattyMessage *message;
+  ChattyItem *sender = NULL;
+  g_autofree char *uid = NULL;
+  gboolean outgoing;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+  g_assert (CHATTY_DINO_IS_MESSAGE (dino_message));
+
+  outgoing = chatty_dino_message_get_outgoing (dino_message);
+  uid = chatty_dino_message_get_uid (dino_message);
+
+  if (!outgoing)
+    sender = xmpp_chat_get_sender (self, dino_message);
+
+  message = chatty_message_new (sender,
+                                chatty_dino_message_get_body (dino_message),
+                                uid,
+                                chatty_dino_message_get_time (dino_message),
+                                CHATTY_MESSAGE_TEXT,
+                                outgoing ? CHATTY_DIRECTION_OUT : CHATTY_DIRECTION_IN,
+                                xmpp_chat_get_message_status (dino_message));
+
+  /* Sent messages change their state as they are delivered and read */
+  if (outgoing)
+    g_signal_connect_object (dino_message, "notify::state",
+                             G_CALLBACK (xmpp_chat_message_state_changed_cb),
+                             message, G_CONNECT_SWAPPED);
+
+  return message;
+}
+
+static void
+xmpp_chat_messages_changed_cb (ChattyXmppChat *self,
+                               guint           position,
+                               guint           removed,
+                               guint           added,
+                               GListModel     *model)
+{
+  g_autoptr(GPtrArray) items = NULL;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+  g_assert (G_IS_LIST_MODEL (model));
+
+  for (guint i = position; i < position + added; i++) {
+    g_autoptr(ChattyDinoMessage) dino_message = NULL;
+
+    if (!items)
+      items = g_ptr_array_new_with_free_func (g_object_unref);
+
+    dino_message = g_list_model_get_item (model, i);
+    g_ptr_array_add (items, xmpp_chat_message_new (self, dino_message));
+  }
+
+  g_list_store_splice (self->message_list, position, removed,
+                       items ? items->pdata : NULL, added);
+
+  g_signal_emit_by_name (self, "changed", 0);
+  g_object_notify (G_OBJECT (self), "last-message-time");
+}
+
+static void
+xmpp_chat_unread_changed_cb (ChattyXmppChat *self)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  g_signal_emit_by_name (self, "changed", 0);
+}
+
+static void
+xmpp_chat_typing_changed_cb (ChattyXmppChat *self)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  g_object_notify (G_OBJECT (self), "buddy-typing");
+}
+
+static void
+xmpp_chat_encrypted_changed_cb (ChattyXmppChat *self)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  g_object_notify (G_OBJECT (self), "encrypt");
+}
+
+static void
+xmpp_chat_name_changed_cb (ChattyXmppChat *self)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  g_clear_pointer (&self->name, g_free);
+  self->name = chatty_dino_conversation_get_name (self->conversation);
+
+  g_object_notify (G_OBJECT (self), "name");
+  g_signal_emit_by_name (self, "changed", 0);
+}
+
+static void
+xmpp_chat_message_notification_cb (ChattyXmppChat *self)
+{
+  GApplication *app;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  app = g_application_get_default ();
+
+  /* The user is looking at the chat, so the message is read */
+  if (CHATTY_IS_APPLICATION (app) &&
+      chatty_application_get_active_chat (CHATTY_APPLICATION (app)) == CHATTY_CHAT (self)) {
+    chatty_chat_set_unread_count (CHATTY_CHAT (self), 0);
+    return;
+  }
+
+  chatty_chat_show_notification (CHATTY_CHAT (self), self->name);
+}
+
+static void
+xmpp_chat_withdraw_notification_cb (ChattyXmppChat *self)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  chatty_chat_withdraw_notification (CHATTY_CHAT (self));
+}
+
+static gboolean
+chatty_xmpp_chat_is_im (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  return !chatty_dino_conversation_get_is_groupchat (self->conversation);
+}
+
+static const char *
+chatty_xmpp_chat_get_chat_name (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  return self->chat_id;
+}
+
+static ChattyAccount *
+chatty_xmpp_chat_get_account (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  return self->account;
+}
+
+static GListModel *
+chatty_xmpp_chat_get_messages (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  return G_LIST_MODEL (self->message_list);
+}
+
+static GListModel *
+chatty_xmpp_chat_get_users (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  return G_LIST_MODEL (self->buddy_list);
+}
+
+static const char *
+chatty_xmpp_chat_get_last_message (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+  g_autoptr(ChattyMessage) message = NULL;
+  GListModel *model;
+  guint n_items;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  model = G_LIST_MODEL (self->message_list);
+  n_items = g_list_model_get_n_items (model);
+
+  if (n_items == 0)
+    return "";
+
+  message = g_list_model_get_item (model, n_items - 1);
+
+  return chatty_message_get_text (message);
+}
+
+static void
+chatty_xmpp_chat_load_past_messages (ChattyChat *chat,
+                                     int         count)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+  g_return_if_fail (count > 0);
+
+  /* The messages show up via xmpp_chat_messages_changed_cb() */
+  chatty_dino_conversation_load_older (self->conversation, count);
+}
+
+static gboolean
+chatty_xmpp_chat_is_loading_history (ChattyChat *chat)
+{
+  /* The history is loaded from the database right away */
+  return FALSE;
+}
+
+static guint
+chatty_xmpp_chat_get_unread_count (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  return MAX (chatty_dino_conversation_get_unread_count (self->conversation), 0);
+}
+
+static void
+chatty_xmpp_chat_set_unread_count (ChattyChat *chat,
+                                   guint       unread_count)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  /* libdino counts the unread messages, we only tell when they are read */
+  if (unread_count == 0)
+    chatty_dino_conversation_mark_read (self->conversation);
+}
+
+static void
+xmpp_chat_send_text_cb (GObject      *object,
+                        GAsyncResult *result,
+                        gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  GError *error = NULL;
+
+  g_assert (G_IS_TASK (task));
+
+  chatty_dino_conversation_send_text_finish (CHATTY_DINO_CONVERSATION (object), result, &error);
+
+  if (error)
+    g_task_return_error (task, error);
+  else
+    g_task_return_boolean (task, TRUE);
+}
+
+static void
+chatty_xmpp_chat_send_message_async (ChattyChat          *chat,
+                                     ChattyMessage       *message,
+                                     GAsyncReadyCallback  callback,
+                                     gpointer             user_data)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+  g_autoptr(GTask) task = NULL;
+  const char *text;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_xmpp_chat_send_message_async);
+
+  text = chatty_message_get_text (message);
+
+  if (!text || !*text) {
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                             "Can't send an empty message");
+    return;
+  }
+
+  /* libdino stores the message and sends it, now or when the account is
+   * back online.  It shows up in the message list with its own state,
+   * so @message isn't needed any further. */
+  chatty_dino_conversation_send_text (self->conversation, text,
+                                      xmpp_chat_send_text_cb,
+                                      g_steal_pointer (&task));
+}
+
+static gboolean
+chatty_xmpp_chat_send_message_finish (ChattyChat    *chat,
+                                      GAsyncResult  *result,
+                                      GError       **error)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (chat));
+  g_assert (G_IS_TASK (result));
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
+static ChattyEncryption
+chatty_xmpp_chat_get_encryption (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  if (chatty_dino_conversation_get_encrypted (self->conversation))
+    return CHATTY_ENCRYPTION_ENABLED;
+
+  if (chatty_dino_conversation_get_can_encrypt (self->conversation))
+    return CHATTY_ENCRYPTION_DISABLED;
+
+  return CHATTY_ENCRYPTION_UNSUPPORTED;
+}
+
+static void
+chatty_xmpp_chat_set_encryption (ChattyChat *chat,
+                                 gboolean    enable)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  chatty_dino_conversation_set_encrypted (self->conversation, !!enable);
+}
+
+static void
+chatty_xmpp_chat_set_encryption_async (ChattyChat          *chat,
+                                       gboolean             enable,
+                                       GAsyncReadyCallback  callback,
+                                       gpointer             user_data)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+  g_autoptr(GTask) task = NULL;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_xmpp_chat_set_encryption_async);
+
+  chatty_dino_conversation_set_encrypted (self->conversation, !!enable);
+
+  if (chatty_dino_conversation_get_encrypted (self->conversation) == !!enable)
+    g_task_return_boolean (task, TRUE);
+  else
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
+                             "This chat can't be encrypted");
+}
+
+static gboolean
+chatty_xmpp_chat_set_encryption_finish (ChattyChat    *chat,
+                                        GAsyncResult  *result,
+                                        GError       **error)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (chat));
+  g_assert (G_IS_TASK (result));
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
+static gboolean
+chatty_xmpp_chat_get_buddy_typing (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  return chatty_dino_conversation_get_counterpart_typing (self->conversation);
+}
+
+static void
+chatty_xmpp_chat_set_typing (ChattyChat *chat,
+                             gboolean    is_typing)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  chatty_dino_conversation_set_typing (self->conversation, !!is_typing);
+}
+
+static ChattyProtocol
+chatty_xmpp_chat_get_protocols (ChattyItem *item)
+{
+  return CHATTY_PROTOCOL_XMPP;
+}
+
+static const char *
+chatty_xmpp_chat_get_name (ChattyItem *item)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)item;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  if (self->name && *self->name)
+    return self->name;
+
+  return self->chat_id;
+}
+
+static const char *
+chatty_xmpp_chat_get_username (ChattyItem *item)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)item;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  if (!self->account)
+    return "";
+
+  /* The account the chat belongs to, like the other chat types do */
+  return chatty_item_get_username (CHATTY_ITEM (self->account));
+}
+
+static ChattyItemState
+chatty_xmpp_chat_get_state (ChattyItem *item)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)item;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  return self->visibility_state;
+}
+
+static void
+chatty_xmpp_chat_set_state (ChattyItem      *item,
+                            ChattyItemState  state)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)item;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  self->visibility_state = state;
+}
+
+static void
+chatty_xmpp_chat_finalize (GObject *object)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)object;
+
+  g_list_store_remove_all (self->message_list);
+  g_list_store_remove_all (self->buddy_list);
+
+  g_clear_object (&self->message_list);
+  g_clear_object (&self->buddy_list);
+  g_clear_pointer (&self->buddies, g_hash_table_unref);
+  g_clear_object (&self->conversation);
+  g_clear_weak_pointer (&self->account);
+  g_clear_pointer (&self->chat_id, g_free);
+  g_clear_pointer (&self->name, g_free);
+
+  G_OBJECT_CLASS (chatty_xmpp_chat_parent_class)->finalize (object);
+}
+
+static void
+chatty_xmpp_chat_class_init (ChattyXmppChatClass *klass)
+{
+  GObjectClass *object_class = G_OBJECT_CLASS (klass);
+  ChattyItemClass *item_class = CHATTY_ITEM_CLASS (klass);
+  ChattyChatClass *chat_class = CHATTY_CHAT_CLASS (klass);
+
+  object_class->finalize = chatty_xmpp_chat_finalize;
+
+  item_class->get_protocols = chatty_xmpp_chat_get_protocols;
+  item_class->get_name = chatty_xmpp_chat_get_name;
+  item_class->get_username = chatty_xmpp_chat_get_username;
+  item_class->get_state = chatty_xmpp_chat_get_state;
+  item_class->set_state = chatty_xmpp_chat_set_state;
+
+  chat_class->is_im = chatty_xmpp_chat_is_im;
+  chat_class->get_chat_name = chatty_xmpp_chat_get_chat_name;
+  chat_class->get_account = chatty_xmpp_chat_get_account;
+  chat_class->get_messages = chatty_xmpp_chat_get_messages;
+  chat_class->get_users = chatty_xmpp_chat_get_users;
+  chat_class->get_last_message = chatty_xmpp_chat_get_last_message;
+  chat_class->load_past_messages = chatty_xmpp_chat_load_past_messages;
+  chat_class->is_loading_history = chatty_xmpp_chat_is_loading_history;
+  chat_class->get_unread_count = chatty_xmpp_chat_get_unread_count;
+  chat_class->set_unread_count = chatty_xmpp_chat_set_unread_count;
+  chat_class->send_message_async = chatty_xmpp_chat_send_message_async;
+  chat_class->send_message_finish = chatty_xmpp_chat_send_message_finish;
+  chat_class->get_encryption = chatty_xmpp_chat_get_encryption;
+  chat_class->set_encryption = chatty_xmpp_chat_set_encryption;
+  chat_class->set_encryption_async = chatty_xmpp_chat_set_encryption_async;
+  chat_class->set_encryption_finish = chatty_xmpp_chat_set_encryption_finish;
+  chat_class->get_buddy_typing = chatty_xmpp_chat_get_buddy_typing;
+  chat_class->set_typing = chatty_xmpp_chat_set_typing;
+}
+
+static void
+chatty_xmpp_chat_init (ChattyXmppChat *self)
+{
+  self->message_list = g_list_store_new (CHATTY_TYPE_MESSAGE);
+  self->buddy_list = g_list_store_new (CHATTY_TYPE_XMPP_BUDDY);
+  self->buddies = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                         g_free, g_object_unref);
+}
+
+/**
+ * chatty_xmpp_chat_new:
+ * @account: The account the chat belongs to
+ * @conversation: A #ChattyDinoConversation
+ *
+ * Returns: (transfer full): A new #ChattyXmppChat for @conversation.
+ */
+ChattyXmppChat *
+chatty_xmpp_chat_new (ChattyAccount          *account,
+                      ChattyDinoConversation *conversation)
+{
+  ChattyXmppChat *self;
+  GListModel *messages;
+
+  g_return_val_if_fail (CHATTY_IS_ACCOUNT (account), NULL);
+  g_return_val_if_fail (CHATTY_DINO_IS_CONVERSATION (conversation), NULL);
+
+  self = g_object_new (CHATTY_TYPE_XMPP_CHAT, NULL);
+  self->conversation = g_object_ref (conversation);
+  g_set_weak_pointer (&self->account, account);
+  self->chat_id = chatty_dino_conversation_get_jid (conversation);
+  self->name = chatty_dino_conversation_get_name (conversation);
+
+  messages = G_LIST_MODEL (chatty_dino_conversation_get_messages (conversation));
+  g_signal_connect_object (messages, "items-changed",
+                           G_CALLBACK (xmpp_chat_messages_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  xmpp_chat_messages_changed_cb (self, 0, 0, g_list_model_get_n_items (messages), messages);
+
+  g_signal_connect_object (conversation, "notify::unread-count",
+                           G_CALLBACK (xmpp_chat_unread_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (conversation, "notify::counterpart-typing",
+                           G_CALLBACK (xmpp_chat_typing_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (conversation, "notify::encrypted",
+                           G_CALLBACK (xmpp_chat_encrypted_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (conversation, "notify::name",
+                           G_CALLBACK (xmpp_chat_name_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (conversation, "message-notification",
+                           G_CALLBACK (xmpp_chat_message_notification_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (conversation, "withdraw-notification",
+                           G_CALLBACK (xmpp_chat_withdraw_notification_cb),
+                           self, G_CONNECT_SWAPPED);
+
+  return self;
+}
+
+ChattyDinoConversation *
+chatty_xmpp_chat_get_conversation (ChattyXmppChat *self)
+{
+  g_return_val_if_fail (CHATTY_IS_XMPP_CHAT (self), NULL);
+
+  return self->conversation;
+}
+
+/**
+ * chatty_xmpp_chat_matches_id:
+ * @self: A #ChattyXmppChat
+ * @chat_id: The XMPP address of a contact or a group chat
+ *
+ * Returns: %TRUE if @self is the chat with @chat_id.
+ */
+gboolean
+chatty_xmpp_chat_matches_id (ChattyXmppChat *self,
+                             const char     *chat_id)
+{
+  g_return_val_if_fail (CHATTY_IS_XMPP_CHAT (self), FALSE);
+
+  return g_strcmp0 (self->chat_id, chat_id) == 0;
+}
+
+/**
+ * chatty_xmpp_chat_delete:
+ * @self: A #ChattyXmppChat
+ *
+ * Remove the chat from the chat list.  Group chats are left.
+ */
+void
+chatty_xmpp_chat_delete (ChattyXmppChat *self)
+{
+  g_return_if_fail (CHATTY_IS_XMPP_CHAT (self));
+
+  chatty_dino_conversation_close (self->conversation);
+}
