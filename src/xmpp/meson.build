@@ -53,6 +53,8 @@ chatty_deps += declare_dependency(
 )
 
 libsrc += files([
+  'chatty-xmpp.c',
+  'chatty-xmpp-account.c',
   'chatty-xmpp-buddy.c',
   'chatty-xmpp-chat.c',
 ])
