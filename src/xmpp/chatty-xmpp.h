@@ -25,6 +25,7 @@ void            chatty_xmpp_load                    (ChattyXmpp          *self);
 gboolean        chatty_xmpp_is_connected            (ChattyXmpp          *self);
 GListModel     *chatty_xmpp_get_account_list        (ChattyXmpp          *self);
 GListModel     *chatty_xmpp_get_chat_list           (ChattyXmpp          *self);
+GListModel     *chatty_xmpp_get_contact_list        (ChattyXmpp          *self);
 void            chatty_xmpp_add_account_async       (ChattyXmpp          *self,
                                                      const char          *username,
                                                      const char          *password,

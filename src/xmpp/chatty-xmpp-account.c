@@ -16,6 +16,7 @@
 
 #include "chatty-manager.h"
 #include "chatty-utils.h"
+#include "chatty-xmpp-buddy.h"
 #include "chatty-xmpp-chat.h"
 #include "chatty-xmpp-account.h"
 #include "chatty-log.h"
@@ -37,6 +38,7 @@ struct _ChattyXmppAccount
   char              *username;
 
   GListStore        *chat_list;
+  GListStore        *buddy_list;
 
   /* OMEMO fingerprints: of this device and of the account's other ones */
   GtkStringObject   *device_fp;
@@ -89,6 +91,50 @@ xmpp_account_conversations_changed_cb (ChattyXmppAccount *self,
   }
 
   g_list_store_splice (self->chat_list, position, removed,
+                       items ? items->pdata : NULL, added);
+}
+
+static void
+xmpp_account_contact_name_changed_cb (ChattyXmppBuddy   *buddy,
+                                      GParamSpec        *pspec,
+                                      ChattyDinoContact *contact)
+{
+  g_assert (CHATTY_IS_XMPP_BUDDY (buddy));
+  g_assert (CHATTY_DINO_IS_CONTACT (contact));
+
+  chatty_xmpp_buddy_set_name (buddy, chatty_dino_contact_get_name (contact));
+}
+
+static void
+xmpp_account_contacts_changed_cb (ChattyXmppAccount *self,
+                                  guint              position,
+                                  guint              removed,
+                                  guint              added,
+                                  GListModel        *model)
+{
+  g_autoptr(GPtrArray) items = NULL;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+  g_assert (G_IS_LIST_MODEL (model));
+
+  for (guint i = position; i < position + added; i++) {
+    g_autoptr(ChattyDinoContact) contact = NULL;
+    ChattyXmppBuddy *buddy;
+
+    if (!items)
+      items = g_ptr_array_new_with_free_func (g_object_unref);
+
+    contact = g_list_model_get_item (model, i);
+    buddy = chatty_xmpp_buddy_new_contact (CHATTY_ACCOUNT (self),
+                                           chatty_dino_contact_get_jid (contact),
+                                           chatty_dino_contact_get_name (contact));
+    g_signal_connect_object (contact, "notify::name",
+                             G_CALLBACK (xmpp_account_contact_name_changed_cb),
+                             buddy, G_CONNECT_SWAPPED);
+    g_ptr_array_add (items, buddy);
+  }
+
+  g_list_store_splice (self->buddy_list, position, removed,
                        items ? items->pdata : NULL, added);
 }
 
@@ -434,6 +480,42 @@ chatty_xmpp_account_leave_chat_finish (ChattyAccount  *account,
   return g_task_propagate_boolean (G_TASK (result), error);
 }
 
+static GListModel *
+chatty_xmpp_account_get_buddies (ChattyAccount *account)
+{
+  ChattyXmppAccount *self = (ChattyXmppAccount *)account;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  return G_LIST_MODEL (self->buddy_list);
+}
+
+static gboolean
+chatty_xmpp_account_buddy_exists (ChattyAccount *account,
+                                  const char    *buddy_username)
+{
+  ChattyXmppAccount *self = (ChattyXmppAccount *)account;
+  guint n_items;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  if (!buddy_username || !*buddy_username)
+    return FALSE;
+
+  n_items = g_list_model_get_n_items (G_LIST_MODEL (self->buddy_list));
+
+  for (guint i = 0; i < n_items; i++) {
+    g_autoptr(ChattyItem) buddy = NULL;
+
+    buddy = g_list_model_get_item (G_LIST_MODEL (self->buddy_list), i);
+
+    if (g_ascii_strcasecmp (chatty_item_get_username (buddy), buddy_username) == 0)
+      return TRUE;
+  }
+
+  return FALSE;
+}
+
 static void
 chatty_xmpp_account_start_direct_chat_async (ChattyAccount       *account,
                                              GPtrArray           *buddies,
@@ -540,6 +622,7 @@ chatty_xmpp_account_finalize (GObject *object)
   g_list_store_remove_all (self->fp_list);
 
   g_clear_object (&self->chat_list);
+  g_clear_object (&self->buddy_list);
   g_clear_object (&self->fp_list);
   g_clear_object (&self->device_fp);
   g_clear_object (&self->dino_account);
@@ -577,6 +660,8 @@ chatty_xmpp_account_class_init (ChattyXmppAccountClass *klass)
   account_class->load_fp_finish = chatty_xmpp_account_load_fp_finish;
   account_class->leave_chat_async = chatty_xmpp_account_leave_chat_async;
   account_class->leave_chat_finish = chatty_xmpp_account_leave_chat_finish;
+  account_class->get_buddies = chatty_xmpp_account_get_buddies;
+  account_class->buddy_exists = chatty_xmpp_account_buddy_exists;
   account_class->start_direct_chat_async = chatty_xmpp_account_start_direct_chat_async;
   account_class->start_direct_chat_finish = chatty_xmpp_account_start_direct_chat_finish;
 }
@@ -585,6 +670,7 @@ static void
 chatty_xmpp_account_init (ChattyXmppAccount *self)
 {
   self->chat_list = g_list_store_new (CHATTY_TYPE_XMPP_CHAT);
+  self->buddy_list = g_list_store_new (CHATTY_TYPE_XMPP_BUDDY);
   self->fp_list = g_list_store_new (GTK_TYPE_STRING_OBJECT);
 }
 
@@ -592,7 +678,7 @@ ChattyXmppAccount *
 chatty_xmpp_account_new (ChattyDinoAccount *dino_account)
 {
   ChattyXmppAccount *self;
-  GListModel *conversations;
+  GListModel *conversations, *contacts;
 
   g_return_val_if_fail (CHATTY_DINO_IS_ACCOUNT (dino_account), NULL);
 
@@ -607,6 +693,14 @@ chatty_xmpp_account_new (ChattyDinoAccount *dino_account)
   xmpp_account_conversations_changed_cb (self, 0, 0,
                                          g_list_model_get_n_items (conversations),
                                          conversations);
+
+  contacts = G_LIST_MODEL (chatty_dino_account_get_contacts (dino_account));
+  g_signal_connect_object (contacts, "items-changed",
+                           G_CALLBACK (xmpp_account_contacts_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  xmpp_account_contacts_changed_cb (self, 0, 0,
+                                    g_list_model_get_n_items (contacts),
+                                    contacts);
 
   g_signal_connect_object (dino_account, "notify::state",
                            G_CALLBACK (xmpp_account_state_changed_cb),

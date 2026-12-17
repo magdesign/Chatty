@@ -36,6 +36,8 @@ struct _ChattyXmpp
   GListStore       *account_list;
   GListStore       *list_of_chat_list;
   GtkFlattenListModel *chat_list;
+  GListStore       *list_of_contact_list;
+  GtkFlattenListModel *contact_list;
 
   ChattyDinoClient *client;
 
@@ -106,6 +108,7 @@ xmpp_account_list_changed_cb (ChattyXmpp *self,
 {
   g_autoptr(GPtrArray) items = NULL;
   g_autoptr(GPtrArray) chat_lists = NULL;
+  g_autoptr(GPtrArray) contact_lists = NULL;
 
   g_assert (CHATTY_IS_XMPP (self));
   g_assert (G_IS_LIST_MODEL (model));
@@ -117,6 +120,7 @@ xmpp_account_list_changed_cb (ChattyXmpp *self,
     if (!items) {
       items = g_ptr_array_new_with_free_func (g_object_unref);
       chat_lists = g_ptr_array_new ();
+      contact_lists = g_ptr_array_new ();
     }
 
     dino_account = g_list_model_get_item (model, i);
@@ -126,11 +130,14 @@ xmpp_account_list_changed_cb (ChattyXmpp *self,
                              self, G_CONNECT_SWAPPED);
     g_ptr_array_add (items, account);
     g_ptr_array_add (chat_lists, chatty_xmpp_account_get_chat_list (account));
+    g_ptr_array_add (contact_lists, chatty_account_get_buddies (CHATTY_ACCOUNT (account)));
   }
 
-  /* Both lists have the accounts in the order of the client's list */
+  /* All lists have the accounts in the order of the client's list */
   g_list_store_splice (self->list_of_chat_list, position, removed,
                        chat_lists ? chat_lists->pdata : NULL, added);
+  g_list_store_splice (self->list_of_contact_list, position, removed,
+                       contact_lists ? contact_lists->pdata : NULL, added);
   g_list_store_splice (self->account_list, position, removed,
                        items ? items->pdata : NULL, added);
 
@@ -162,10 +169,13 @@ chatty_xmpp_finalize (GObject *object)
   ChattyXmpp *self = (ChattyXmpp *)object;
 
   g_list_store_remove_all (self->list_of_chat_list);
+  g_list_store_remove_all (self->list_of_contact_list);
   g_list_store_remove_all (self->account_list);
 
   g_clear_object (&self->chat_list);
   g_clear_object (&self->list_of_chat_list);
+  g_clear_object (&self->contact_list);
+  g_clear_object (&self->list_of_contact_list);
   g_clear_object (&self->account_list);
   g_clear_object (&self->client);
 
@@ -205,6 +215,10 @@ chatty_xmpp_init (ChattyXmpp *self)
 
   model = G_LIST_MODEL (self->list_of_chat_list);
   self->chat_list = gtk_flatten_list_model_new (g_object_ref (model));
+
+  self->list_of_contact_list = g_list_store_new (G_TYPE_LIST_MODEL);
+  model = G_LIST_MODEL (self->list_of_contact_list);
+  self->contact_list = gtk_flatten_list_model_new (g_object_ref (model));
 }
 
 ChattyXmpp *
@@ -322,6 +336,21 @@ chatty_xmpp_get_chat_list (ChattyXmpp *self)
   g_return_val_if_fail (CHATTY_IS_XMPP (self), NULL);
 
   return G_LIST_MODEL (self->chat_list);
+}
+
+/**
+ * chatty_xmpp_get_contact_list:
+ * @self: A #ChattyXmpp
+ *
+ * Returns: (transfer none): The contacts of all XMPP accounts.
+ * The items are #ChattyXmppBuddy.
+ */
+GListModel *
+chatty_xmpp_get_contact_list (ChattyXmpp *self)
+{
+  g_return_val_if_fail (CHATTY_IS_XMPP (self), NULL);
+
+  return G_LIST_MODEL (self->contact_list);
 }
 
 static void

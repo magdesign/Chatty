@@ -26,8 +26,9 @@ struct _ChattyXmppBuddy
 {
   ChattyItem  parent_instance;
 
-  char       *address;
-  char       *name;
+  ChattyAccount *account;
+  char          *address;
+  char          *name;
 };
 
 G_DEFINE_TYPE (ChattyXmppBuddy, chatty_xmpp_buddy, CHATTY_TYPE_ITEM)
@@ -85,6 +86,7 @@ chatty_xmpp_buddy_finalize (GObject *object)
 {
   ChattyXmppBuddy *self = (ChattyXmppBuddy *)object;
 
+  g_clear_weak_pointer (&self->account);
   g_clear_pointer (&self->address, g_free);
   g_clear_pointer (&self->name, g_free);
 
@@ -130,4 +132,57 @@ chatty_xmpp_buddy_new (const char *address,
   self->name = g_strdup (name);
 
   return self;
+}
+
+/**
+ * chatty_xmpp_buddy_new_contact:
+ * @account: The account that has @address in its contact list
+ * @address: The XMPP address of the contact
+ * @name: (nullable): The name to show
+ *
+ * Returns: (transfer full): A new #ChattyXmppBuddy that knows
+ * the account to chat from.
+ */
+ChattyXmppBuddy *
+chatty_xmpp_buddy_new_contact (ChattyAccount *account,
+                               const char    *address,
+                               const char    *name)
+{
+  ChattyXmppBuddy *self;
+
+  g_return_val_if_fail (CHATTY_IS_ACCOUNT (account), NULL);
+
+  self = chatty_xmpp_buddy_new (address, name);
+  g_set_weak_pointer (&self->account, account);
+
+  return self;
+}
+
+/**
+ * chatty_xmpp_buddy_get_account:
+ * @self: A #ChattyXmppBuddy
+ *
+ * Returns: (transfer none) (nullable): The account @self is a
+ * contact of, %NULL for group chat occupants and strangers.
+ */
+ChattyAccount *
+chatty_xmpp_buddy_get_account (ChattyXmppBuddy *self)
+{
+  g_return_val_if_fail (CHATTY_IS_XMPP_BUDDY (self), NULL);
+
+  return self->account;
+}
+
+void
+chatty_xmpp_buddy_set_name (ChattyXmppBuddy *self,
+                            const char      *name)
+{
+  g_return_if_fail (CHATTY_IS_XMPP_BUDDY (self));
+
+  if (g_strcmp0 (self->name, name) == 0)
+    return;
+
+  g_free (self->name);
+  self->name = g_strdup (name);
+  g_object_notify (G_OBJECT (self), "name");
 }
