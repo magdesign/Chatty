@@ -33,7 +33,6 @@
 
 #include "chatty-window.h"
 #include "chatty-manager.h"
-#include "chatty-purple.h"
 #include "chatty-application.h"
 #include "chatty-settings.h"
 #include "chatty-history.h"
@@ -70,9 +69,6 @@ static gboolean    cmd_verbose_cb   (const char *option_name,
 static GOptionEntry cmd_options[] = {
   { "version", 0, G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, NULL, N_("Show release version"), NULL },
   { "nologin", 'n', G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, NULL, N_("Disable all accounts"), NULL },
-#ifdef PURPLE_ENABLED
-  { "debug", 'd', G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, NULL, N_("Enable libpurple debug messages"), NULL },
-#endif
   { "verbose", 'v', G_OPTION_FLAG_NO_ARG, G_OPTION_ARG_CALLBACK, cmd_verbose_cb,
     N_("Enable verbose debug messages (repeat option for more verbosity)"), NULL },
   { NULL }
@@ -367,11 +363,6 @@ chatty_application_command_line (GApplication            *application,
 
   if (g_variant_dict_contains (options, "nologin"))
     chatty_manager_disable_auto_login (chatty_manager_get_default (), TRUE);
-
-#ifdef PURPLE_ENABLED
-  if (g_variant_dict_contains (options, "debug"))
-    chatty_purple_enable_debug ();
-#endif
 
   arguments = g_application_command_line_get_arguments (command_line, &argc);
   for (guint i = 1; i < argc; i++) {
