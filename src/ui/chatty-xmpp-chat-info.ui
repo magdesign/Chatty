@@ -19,17 +19,20 @@
         <child>
           <object class="AdwActionRow" id="name_row">
             <property name="title" translatable="yes">Name</property>
+            <property name="use-markup">0</property>
           </object>
         </child>
         <child>
           <object class="AdwActionRow" id="address_row">
             <property name="title" translatable="yes">XMPP ID</property>
+            <property name="use-markup">0</property>
             <property name="subtitle-selectable">1</property>
           </object>
         </child>
         <child>
           <object class="AdwActionRow" id="account_row">
             <property name="title" translatable="yes">Account</property>
+            <property name="use-markup">0</property>
           </object>
         </child>
       </object>
