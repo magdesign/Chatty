@@ -23,6 +23,7 @@ libsrc += [
   'dialogs/chatty-new-muc-dialog.c',
   'dialogs/chatty-settings-dialog.c',
   'dialogs/chatty-wrong-pw-dialog.c',
+  'dialogs/chatty-xmpp-account-details.c',
   'users/chatty-account.c',
   'users/chatty-contact.c',
   'users/chatty-item.c',
@@ -78,6 +79,7 @@ ui_files = files(
   'ui/chatty-ma-user-row.ui',
   'ui/chatty-settings-dialog.ui',
   'ui/chatty-window.ui',
+  'ui/chatty-xmpp-account-details.ui',
 )
 
 chatty_sources += [

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="ChattyXmppAccountDetails" parent="AdwPreferencesPage">
+    <child>
+      <object class="AdwPreferencesGroup">
+        <child>
+          <object class="GtkBox">
+            <property name="orientation">vertical</property>
+            <property name="spacing">12</property>
+
+            <child>
+              <object class="ChattyAvatar" id="avatar_image">
+                <property name="halign">center</property>
+                <property name="valign">center</property>
+                <property name="size">96</property>
+              </object>
+            </child>
+
+            <child>
+              <object class="AdwPreferencesGroup">
+                <child>
+                  <object class="AdwActionRow" id="account_id_row">
+                    <property name="title" translatable="yes">Account ID</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwActionRow" id="account_protocol_row">
+                    <property name="title" translatable="yes">Protocol</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwActionRow" id="status_row">
+                    <property name="title" translatable="yes">Status</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwPasswordEntryRow" id="password_row">
+                    <property name="title" translatable="yes">Password</property>
+                    <signal name="changed" handler="xmpp_details_pw_entry_changed_cb" swapped="True"/>
+                  </object>
+                </child>
+              </object>
+            </child>
+
+            <child>
+              <object class="GtkButton" id="delete_account_button">
+                <property name="halign">center</property>
+                <property name="label" translatable="yes">Delete Account</property>
+                <signal name="clicked" handler="xmpp_details_delete_account_clicked_cb" swapped="yes"/>
+              </object>
+            </child>
+
+            <child>
+              <object class="AdwPreferencesGroup">
+                <property name="visible" bind-source="device_fp" bind-property="visible" bind-flags="sync-create"/>
+                <property name="title" translatable="yes">Own Fingerprint</property>
+                <child>
+                  <object class="GtkListBox">
+                    <property name="hexpand">1</property>
+                    <property name="vexpand">1</property>
+                    <property name="selection-mode">none</property>
+                    <style>
+                      <class name="content"/>
+                    </style>
+                    <child>
+                      <object class="ChattyFpRow" id="device_fp"/>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+
+            <child>
+              <object class="AdwPreferencesGroup">
+                <property name="visible" bind-source="device_fp_list" bind-property="visible" bind-flags="sync-create"/>
+                <property name="title" translatable="yes">Fingerprints of Your Other Devices</property>
+                <child>
+                  <object class="GtkListBox" id="device_fp_list">
+                    <property name="visible">0</property>
+                    <property name="hexpand">1</property>
+                    <property name="vexpand">1</property>
+                    <property name="selection-mode">none</property>
+                    <style>
+                      <class name="content"/>
+                    </style>
+                  </object>
+                </child>
+              </object>
+            </child>
+
+          </object>
+        </child>
+      </object> <!-- ./AdwPreferencesGroup -->
+    </child>
+  </template>
+</interface>
