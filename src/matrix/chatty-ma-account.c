@@ -39,6 +39,9 @@ struct _ChattyMaAccount
   GtkStringObject *device_fp;
 
   GListStore     *chat_list;
+  /* The rooms the user is leaving: their chats are gone from the list
+   * already while the server still has the user in the room */
+  GHashTable     *leaving_rooms;
   GdkPixbuf      *avatar;
 
   ChattyStatus   status;
@@ -266,6 +269,8 @@ ma_account_leave_chat_cb (GObject      *object,
   if (!success) {
     ChattyItemState old_state;
 
+    g_hash_table_remove (self->leaving_rooms,
+                         chatty_ma_chat_get_cm_room (CHATTY_MA_CHAT (chat)));
     g_list_store_append (self->chat_list, chat);
     chatty_item_set_state (CHATTY_ITEM (chat), CHATTY_ITEM_HIDDEN);
 
@@ -298,6 +303,9 @@ chatty_ma_account_leave_chat_async (ChattyAccount       *account,
    * different sessions the same time */
   if (!chatty_utils_remove_list_item (self->chat_list, chat))
     g_return_if_reached ();
+
+  g_hash_table_add (self->leaving_rooms,
+                    g_object_ref (chatty_ma_chat_get_cm_room (CHATTY_MA_CHAT (chat))));
 
   CHATTY_TRACE_MSG ("Leaving chat: %s(%s)",
                     chatty_item_get_name (CHATTY_ITEM (chat)),
@@ -460,6 +468,7 @@ chatty_ma_account_finalize (GObject *object)
 
   g_clear_object (&self->device_fp);
   g_clear_object (&self->chat_list);
+  g_clear_pointer (&self->leaving_rooms, g_hash_table_unref);
   g_clear_object (&self->avatar);
 
   g_free (self->name);
@@ -498,64 +507,100 @@ static void
 chatty_ma_account_init (ChattyMaAccount *self)
 {
   self->chat_list = g_list_store_new (CHATTY_TYPE_CHAT);
+  self->leaving_rooms = g_hash_table_new_full (NULL, NULL, g_object_unref, NULL);
 }
 
-static void
-joined_rooms_changed (ChattyMaAccount *self,
-                      int              position,
-                      int              removed,
-                      int              added,
-                      GListModel      *model)
+/* The room or the key verification @chat is for */
+static gpointer
+ma_account_chat_get_source (ChattyChat *chat)
 {
-  g_autoptr(GPtrArray) items = NULL;
+  if (CHATTY_IS_MA_KEY_CHAT (chat))
+    return chatty_ma_key_chat_get_event (CHATTY_MA_KEY_CHAT (chat));
+
+  if (CHATTY_IS_MA_CHAT (chat))
+    return chatty_ma_chat_get_cm_room (CHATTY_MA_CHAT (chat));
+
+  return NULL;
+}
+
+/*
+ * Our chats are the joined rooms, the rooms the user is invited to and
+ * the pending key verifications of the client.  Those are three lists,
+ * and chats are also removed on their own when the user leaves one, so
+ * the positions in the lists of the client say nothing about the
+ * positions in ours.  Go by what's in the lists instead.
+ */
+static void
+ma_account_sync_chats (ChattyMaAccount *self)
+{
+  g_autoptr(GHashTable) sources = NULL;
+  g_autoptr(GPtrArray) ordered = NULL;
+  GHashTableIter iter;
+  GListModel *models[3];
+  gpointer room;
 
   g_assert (CHATTY_IS_MA_ACCOUNT (self));
-  g_assert (G_IS_LIST_MODEL (model));
 
-  for (guint i = position; i < position + added; i++)
-    {
-      g_autoptr(CmRoom) room = NULL;
-      ChattyMaChat *chat;
+  if (!self->cm_client)
+    return;
 
-      if (!items)
-          items = g_ptr_array_new_with_free_func (g_object_unref);
+  models[0] = cm_client_get_joined_rooms (self->cm_client);
+  models[1] = cm_client_get_invited_rooms (self->cm_client);
+  models[2] = cm_client_get_key_verifications (self->cm_client);
 
-      room = g_list_model_get_item (model, i);
-      chat = chatty_ma_chat_new_with_room (room);
-      chatty_ma_chat_set_data (chat, CHATTY_ACCOUNT (self), self->cm_client);
-      g_ptr_array_add (items, chat);
+  sources = g_hash_table_new (NULL, NULL);
+  ordered = g_ptr_array_new_with_free_func (g_object_unref);
+
+  for (guint m = 0; m < G_N_ELEMENTS (models); m++) {
+    guint n_items = g_list_model_get_n_items (models[m]);
+
+    for (guint i = 0; i < n_items; i++) {
+      gpointer source = g_list_model_get_item (models[m], i);
+
+      if (g_hash_table_add (sources, source))
+        g_ptr_array_add (ordered, source);
+      else
+        g_object_unref (source);
     }
-
-  g_list_store_splice (self->chat_list, position, removed,
-                       items ? items->pdata : NULL, added);
-}
-
-static void
-key_verifications_changed (ChattyMaAccount *self,
-                           int              position,
-                           int              removed,
-                           int              added,
-                           GListModel      *model)
-{
-  g_autoptr(GPtrArray) items = NULL;
-
-  g_assert (CHATTY_IS_MA_ACCOUNT (self));
-  g_assert (G_IS_LIST_MODEL (model));
-
-  for (guint i = position; i < position + added; i++) {
-    g_autoptr(CmVerificationEvent) event = NULL;
-    ChattyMaKeyChat *chat;
-
-    if (!items)
-      items = g_ptr_array_new_with_free_func (g_object_unref);
-
-    event = g_list_model_get_item (model, i);
-    chat = chatty_ma_key_chat_new (self, event);
-    g_ptr_array_add (items, chat);
   }
 
-  g_list_store_splice (self->chat_list, position, removed,
-                       items ? items->pdata : NULL, added);
+  /* The rooms the user has left by now */
+  g_hash_table_iter_init (&iter, self->leaving_rooms);
+  while (g_hash_table_iter_next (&iter, &room, NULL))
+    if (!g_hash_table_contains (sources, room))
+      g_hash_table_iter_remove (&iter);
+
+  /* Drop the chats that are gone, what's left in @sources is new */
+  for (guint i = g_list_model_get_n_items (G_LIST_MODEL (self->chat_list)); i > 0; i--) {
+    g_autoptr(ChattyChat) chat = NULL;
+    gpointer source;
+
+    chat = g_list_model_get_item (G_LIST_MODEL (self->chat_list), i - 1);
+    source = ma_account_chat_get_source (chat);
+
+    if (source && g_hash_table_contains (sources, source))
+      g_hash_table_remove (sources, source);
+    else
+      g_list_store_remove (self->chat_list, i - 1);
+  }
+
+  for (guint i = 0; i < ordered->len; i++) {
+    g_autoptr(ChattyChat) chat = NULL;
+    gpointer source = ordered->pdata[i];
+
+    if (!g_hash_table_contains (sources, source) ||
+        g_hash_table_contains (self->leaving_rooms, source))
+      continue;
+
+    if (CM_IS_VERIFICATION_EVENT (source)) {
+      chat = CHATTY_CHAT (chatty_ma_key_chat_new (self, source));
+    } else {
+      chat = CHATTY_CHAT (chatty_ma_chat_new_with_room (source));
+      chatty_ma_chat_set_data (CHATTY_MA_CHAT (chat), CHATTY_ACCOUNT (self), self->cm_client);
+    }
+
+    g_list_store_append (self->chat_list, chat);
+  }
 }
 
 static void
@@ -580,7 +625,7 @@ static void
 ma_account_set_client (ChattyMaAccount *self,
                        CmClient        *client)
 {
-  GListModel *joined_rooms, *invited_rooms, *key_verifications;
+  GListModel *models[3];
 
   g_assert (CHATTY_IS_MA_ACCOUNT (self));
   g_assert (CM_IS_CLIENT (client));
@@ -596,23 +641,15 @@ ma_account_set_client (ChattyMaAccount *self,
                            G_CALLBACK (client_status_changed_cb),
                            self, G_CONNECT_SWAPPED);
 
-  joined_rooms = cm_client_get_joined_rooms (client);
-  g_signal_connect_object (joined_rooms, "items-changed",
-                           G_CALLBACK (joined_rooms_changed), self,
-                           G_CONNECT_SWAPPED);
-  joined_rooms_changed (self, 0, 0, g_list_model_get_n_items (joined_rooms), joined_rooms);
+  models[0] = cm_client_get_joined_rooms (client);
+  models[1] = cm_client_get_invited_rooms (client);
+  models[2] = cm_client_get_key_verifications (client);
 
-  invited_rooms = cm_client_get_invited_rooms (client);
-  g_signal_connect_object (invited_rooms, "items-changed",
-                           G_CALLBACK (joined_rooms_changed), self,
-                           G_CONNECT_SWAPPED);
-  joined_rooms_changed (self, 0, 0, g_list_model_get_n_items (invited_rooms), invited_rooms);
-
-  key_verifications = cm_client_get_key_verifications (client);
-  g_signal_connect_object (key_verifications, "items-changed",
-                           G_CALLBACK (key_verifications_changed), self,
-                           G_CONNECT_SWAPPED);
-  key_verifications_changed (self, 0, 0, g_list_model_get_n_items (key_verifications), key_verifications);
+  for (guint i = 0; i < G_N_ELEMENTS (models); i++)
+    g_signal_connect_object (models[i], "items-changed",
+                             G_CALLBACK (ma_account_sync_chats), self,
+                             G_CONNECT_SWAPPED);
+  ma_account_sync_chats (self);
 }
 
 static void
