@@ -35,6 +35,14 @@
             <property name="use-markup">0</property>
           </object>
         </child>
+        <child>
+          <object class="AdwActionRow" id="topic_row">
+            <property name="visible">0</property>
+            <property name="title" translatable="yes">Topic</property>
+            <property name="use-markup">0</property>
+            <property name="subtitle-selectable">1</property>
+          </object>
+        </child>
       </object>
     </child>
 
@@ -44,6 +52,20 @@
           <object class="AdwSwitchRow" id="encryption_row">
             <property name="title" translatable="yes">Encryption</property>
             <signal name="notify::active" handler="xmpp_chat_info_encryption_row_changed_cb" swapped="yes"/>
+          </object>
+        </child>
+      </object>
+    </child>
+
+    <child>
+      <object class="AdwPreferencesGroup" id="member_group">
+        <property name="visible">0</property>
+        <child>
+          <object class="GtkListBox" id="member_list">
+            <property name="selection-mode">none</property>
+            <style>
+              <class name="content"/>
+            </style>
           </object>
         </child>
       </object>

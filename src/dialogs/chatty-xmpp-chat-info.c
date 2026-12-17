@@ -37,6 +37,9 @@ struct _ChattyXmppChatInfo
   GtkWidget      *name_row;
   GtkWidget      *address_row;
   GtkWidget      *account_row;
+  GtkWidget      *topic_row;
+  GtkWidget      *member_group;
+  GtkWidget      *member_list;
   GtkWidget      *encryption_row;
   GtkWidget      *key_group;
   GtkWidget      *key_list;
@@ -44,6 +47,8 @@ struct _ChattyXmppChatInfo
   ChattyChat     *chat;
   gulong          encrypt_id;
   gulong          name_id;
+  gulong          changed_id;
+  gulong          members_id;
 };
 
 G_DEFINE_TYPE (ChattyXmppChatInfo, chatty_xmpp_chat_info, CHATTY_TYPE_CHAT_INFO)
@@ -106,6 +111,57 @@ xmpp_chat_info_name_changed_cb (ChattyXmppChatInfo *self)
 }
 
 static void
+xmpp_chat_info_changed_cb (ChattyXmppChatInfo *self)
+{
+  const char *topic;
+
+  g_assert (CHATTY_IS_XMPP_CHAT_INFO (self));
+
+  topic = chatty_chat_get_topic (self->chat);
+  gtk_widget_set_visible (self->topic_row, topic && *topic);
+  adw_action_row_set_subtitle (ADW_ACTION_ROW (self->topic_row), topic ? topic : "");
+}
+
+static void
+xmpp_chat_info_members_changed_cb (ChattyXmppChatInfo *self)
+{
+  g_autofree char *title = NULL;
+  GListModel *members;
+  guint n_items;
+
+  g_assert (CHATTY_IS_XMPP_CHAT_INFO (self));
+
+  members = chatty_chat_get_users (self->chat);
+  n_items = members ? g_list_model_get_n_items (members) : 0;
+
+  /* TRANSLATORS: %u is the number of people in a group chat */
+  title = g_strdup_printf (ngettext ("%u Member", "%u Members", n_items), n_items);
+  adw_preferences_group_set_title (ADW_PREFERENCES_GROUP (self->member_group), title);
+  gtk_widget_set_visible (self->member_group,
+                          !chatty_chat_is_im (self->chat) && n_items > 0);
+}
+
+static GtkWidget *
+xmpp_chat_info_member_row_new (ChattyItem *member)
+{
+  GtkWidget *row, *avatar;
+
+  g_assert (CHATTY_IS_ITEM (member));
+
+  row = adw_action_row_new ();
+  /* Names are chosen by the members, don't let them use markup */
+  adw_preferences_row_set_use_markup (ADW_PREFERENCES_ROW (row), FALSE);
+  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), chatty_item_get_name (member));
+
+  avatar = g_object_new (CHATTY_TYPE_AVATAR, "size", 36, NULL);
+  gtk_widget_set_valign (avatar, GTK_ALIGN_CENTER);
+  chatty_avatar_set_item (CHATTY_AVATAR (avatar), member);
+  adw_action_row_add_prefix (ADW_ACTION_ROW (row), avatar);
+
+  return row;
+}
+
+static void
 chatty_xmpp_chat_info_set_item (ChattyChatInfo *info,
                                 ChattyChat     *chat)
 {
@@ -119,7 +175,11 @@ chatty_xmpp_chat_info_set_item (ChattyChatInfo *info,
   if (self->chat && self->chat != chat) {
     g_clear_signal_handler (&self->encrypt_id, self->chat);
     g_clear_signal_handler (&self->name_id, self->chat);
+    g_clear_signal_handler (&self->changed_id, self->chat);
+    if (chatty_chat_get_users (self->chat))
+      g_clear_signal_handler (&self->members_id, chatty_chat_get_users (self->chat));
     gtk_list_box_bind_model (GTK_LIST_BOX (self->key_list), NULL, NULL, NULL, NULL);
+    gtk_list_box_bind_model (GTK_LIST_BOX (self->member_list), NULL, NULL, NULL, NULL);
   }
 
   if (!g_set_object (&self->chat, chat) || !chat)
@@ -144,8 +204,20 @@ chatty_xmpp_chat_info_set_item (ChattyChatInfo *info,
   self->encrypt_id = g_signal_connect_object (chat, "notify::encrypt",
                                               G_CALLBACK (xmpp_chat_info_encrypt_changed_cb),
                                               self, G_CONNECT_SWAPPED);
+  self->changed_id = g_signal_connect_object (chat, "changed",
+                                              G_CALLBACK (xmpp_chat_info_changed_cb),
+                                              self, G_CONNECT_SWAPPED);
+  self->members_id = g_signal_connect_object (chatty_chat_get_users (chat), "items-changed",
+                                              G_CALLBACK (xmpp_chat_info_members_changed_cb),
+                                              self, G_CONNECT_SWAPPED);
   xmpp_chat_info_name_changed_cb (self);
   xmpp_chat_info_encrypt_changed_cb (self);
+  xmpp_chat_info_changed_cb (self);
+  xmpp_chat_info_members_changed_cb (self);
+
+  gtk_list_box_bind_model (GTK_LIST_BOX (self->member_list), chatty_chat_get_users (chat),
+                           (GtkListBoxCreateWidgetFunc)xmpp_chat_info_member_row_new,
+                           NULL, NULL);
 
   /* In group chats every member has devices, that's too much to show here */
   if (chatty_chat_is_im (chat))
@@ -187,6 +259,9 @@ chatty_xmpp_chat_info_class_init (ChattyXmppChatInfoClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyXmppChatInfo, name_row);
   gtk_widget_class_bind_template_child (widget_class, ChattyXmppChatInfo, address_row);
   gtk_widget_class_bind_template_child (widget_class, ChattyXmppChatInfo, account_row);
+  gtk_widget_class_bind_template_child (widget_class, ChattyXmppChatInfo, topic_row);
+  gtk_widget_class_bind_template_child (widget_class, ChattyXmppChatInfo, member_group);
+  gtk_widget_class_bind_template_child (widget_class, ChattyXmppChatInfo, member_list);
   gtk_widget_class_bind_template_child (widget_class, ChattyXmppChatInfo, encryption_row);
   gtk_widget_class_bind_template_child (widget_class, ChattyXmppChatInfo, key_group);
   gtk_widget_class_bind_template_child (widget_class, ChattyXmppChatInfo, key_list);
