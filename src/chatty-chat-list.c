@@ -117,7 +117,10 @@ chat_list_filter_chat (ChattyItem     *item,
   if (!(self->protocol_filter & protocol))
     return FALSE;
 
-  if (protocol != CHATTY_PROTOCOL_MATRIX) {
+  /* Chats without messages are hidden, except for group chats the user
+   * joined: those are in the list as long as the user is in the chat */
+  if (protocol != CHATTY_PROTOCOL_MATRIX &&
+      !(protocol == CHATTY_PROTOCOL_XMPP && !chatty_chat_is_im (CHATTY_CHAT (item)))) {
     GListModel *message_list;
     guint n_items;
 
