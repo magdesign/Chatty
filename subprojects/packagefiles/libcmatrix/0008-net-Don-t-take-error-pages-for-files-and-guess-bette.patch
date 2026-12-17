@@ -1,0 +1,188 @@
+From 5e5e66cc241315efc7ecbd70b8222b5fd09cdef6 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 01:41:08 +0200
+Subject: [PATCH 8/9] net: Don't take error pages for files, and guess better
+ without versions
+
+A file was requested from the endpoints for authenticated media only
+if the versions the server supports were known to include v1.11.
+They aren't known until the server was asked, so whatever was
+fetched right after start, like the pictures of the rooms, used the
+old endpoints. Current servers have those turned off.
+
+And the status of the response wasn't looked at: the error page of
+the server was stored as the file, so a room had a "picture" no
+image loader could read, and kept it.
+
+Fail if the server reports an error. And if the versions aren't
+known yet, try the authenticated endpoints first and the old ones
+if that fails.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/cm-net.c | 113 ++++++++++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 89 insertions(+), 24 deletions(-)
+
+diff --git a/src/cm-net.c b/src/cm-net.c
+index a718969..1ea019d 100644
+--- a/src/cm-net.c
++++ b/src/cm-net.c
+@@ -44,6 +44,11 @@ struct _CmNet
+ G_DEFINE_TYPE (CmNet, cm_net, G_TYPE_OBJECT)
+ 
+ 
++static void net_send_file_request (CmNet    *self,
++                                   GTask    *task,
++                                   gboolean  authenticated,
++                                   gboolean  guessed);
++
+ static void
+ net_get_file_stream_cb (GObject      *obj,
+                         GAsyncResult *result,
+@@ -61,6 +66,30 @@ net_get_file_stream_cb (GObject      *obj,
+ 
+   stream = soup_session_send_finish (SOUP_SESSION (obj), result, &error);
+ 
++  if (!error)
++    {
++      SoupMessage *msg = g_object_get_data (user_data, "msg");
++      guint status = soup_message_get_status (msg);
++
++      /* What a server says about an error is not the file */
++      if (!SOUP_STATUS_IS_SUCCESSFUL (status))
++        {
++          /* We guessed that the server has the endpoints for authenticated
++           * media, try the old ones before giving up */
++          if (g_object_get_data (user_data, "guessed-authenticated"))
++            {
++              g_debug ("(%p) Get file failed with status %u, trying without authentication",
++                       self, status);
++              net_send_file_request (self, g_steal_pointer (&task), FALSE, FALSE);
++              return;
++            }
++
++          error = g_error_new (G_IO_ERROR,
++                               status == SOUP_STATUS_NOT_FOUND ? G_IO_ERROR_NOT_FOUND : G_IO_ERROR_FAILED,
++                               "Failed to download file: HTTP status %u", status);
++        }
++    }
++
+   if (error)
+     {
+       g_task_return_error (task, error);
+@@ -519,10 +548,8 @@ cm_net_get_file_async (CmNet                 *self,
+                        GAsyncReadyCallback    callback,
+                        gpointer               user_data)
+ {
+-  g_autofree char *url = NULL;
+-  SoupMessage *msg;
++  gboolean authenticated = FALSE, guessed = FALSE;
+   GTask *task;
+-  gboolean needs_auth = FALSE;
+ 
+   g_return_if_fail (CM_IS_NET (self));
+   g_return_if_fail (uri && *uri);
+@@ -530,41 +557,79 @@ cm_net_get_file_async (CmNet                 *self,
+   if (!cancellable)
+     cancellable = self->cancellable;
+ 
+-  if (g_str_has_prefix (uri, "mxc://")) {
+-    const char *file_url;
+-
+-    file_url = uri + strlen ("mxc://");
+-    if (versions && g_strv_contains (versions, "v1.11")) {
++  if (g_str_has_prefix (uri, "mxc://"))
++    {
+       /* Endpoints for authenticated media
+        * https://matrix.org/blog/2024/06/20/matrix-v1.11-release/ */
+-      url = g_strconcat (self->homeserver,
+-                         "/_matrix/client/v1/media/download/", file_url, NULL);
+-      needs_auth = TRUE;
+-    } else {
+-      /* XXX this endpoint is deprecated */
+-      url = g_strconcat (self->homeserver,
+-                         "/_matrix/media/r0/download/", file_url, NULL);
++      if (versions)
++        {
++          authenticated = g_strv_contains (versions, "v1.11");
++        }
++      else if (self->access_token)
++        {
++          /* We don't know yet what the server supports, which is the case
++           * right after start.  Current servers have the old endpoints
++           * turned off, so try the new ones first. */
++          authenticated = TRUE;
++          guessed = TRUE;
++        }
++    }
++
++  task = g_task_new (self, cancellable, callback, user_data);
++  g_object_set_data_full (G_OBJECT (task), "uri", g_strdup (uri), g_free);
++  g_object_set_data (G_OBJECT (task), "file", enc_file);
++
++  net_send_file_request (self, task, authenticated, guessed);
++}
++
++/* Takes ownership of @task */
++static void
++net_send_file_request (CmNet    *self,
++                       GTask    *task,
++                       gboolean  authenticated,
++                       gboolean  guessed)
++{
++  g_autofree char *url = NULL;
++  const char *uri;
++  SoupMessage *msg;
++
++  g_assert (CM_IS_NET (self));
++  g_assert (G_IS_TASK (task));
++
++  uri = g_object_get_data (G_OBJECT (task), "uri");
++
++  if (g_str_has_prefix (uri, "mxc://"))
++    {
++      const char *file_url = uri + strlen ("mxc://");
++
++      if (authenticated)
++        url = g_strconcat (self->homeserver,
++                           "/_matrix/client/v1/media/download/", file_url, NULL);
++      else
++        /* XXX this endpoint is deprecated */
++        url = g_strconcat (self->homeserver,
++                           "/_matrix/media/r0/download/", file_url, NULL);
+     }
+-  }
+ 
+   if (!url)
+     url = g_strdup (uri);
+ 
+   msg = soup_message_new (SOUP_METHOD_GET, url);
+ 
+-  task = g_task_new (self, cancellable, callback, user_data);
+   g_object_set_data_full (G_OBJECT (task), "url", g_strdup (url), g_free);
+-  g_object_set_data (G_OBJECT (task), "file", enc_file);
+   g_object_set_data_full (G_OBJECT (task), "msg", msg, g_object_unref);
++  g_object_set_data (G_OBJECT (task), "guessed-authenticated", GINT_TO_POINTER (guessed));
+ 
+-  if (needs_auth && self->access_token) {
+-    SoupMessageHeaders *headers = soup_message_get_request_headers (msg);
+-    g_autofree char *auth = g_strdup_printf ("Bearer %s", self->access_token);
++  if (authenticated && self->access_token)
++    {
++      SoupMessageHeaders *headers = soup_message_get_request_headers (msg);
++      g_autofree char *auth = g_strdup_printf ("Bearer %s", self->access_token);
+ 
+-    soup_message_headers_replace (headers, "Authorization", auth);
+-  }
++      soup_message_headers_replace (headers, "Authorization", auth);
++    }
+ 
+-  soup_session_send_async (self->file_session, msg, 0, cancellable,
++  soup_session_send_async (self->file_session, msg, 0,
++                           g_task_get_cancellable (task),
+                            net_get_file_stream_cb, task);
+ }
+ 
+-- 
+2.55.0
+

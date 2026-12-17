@@ -1,0 +1,47 @@
+From b88d9b22589bbe372dab9dcb0623810275994ba0 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 01:41:22 +0200
+Subject: [PATCH 9/9] utils: Replace files when saving them again
+
+A file that existed was opened and written over from the start. If
+the new content was shorter, the rest of the old one stayed at the
+end. Replace the file instead.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/cm-utils.c | 19 +++++--------------
+ 1 file changed, 5 insertions(+), 14 deletions(-)
+
+diff --git a/src/cm-utils.c b/src/cm-utils.c
+index 6aa4339..0ab48de 100644
+--- a/src/cm-utils.c
++++ b/src/cm-utils.c
+@@ -1393,20 +1393,11 @@ get_file_cb (GObject      *object,
+ 
+       file_path = g_object_get_data (user_data, "path");
+       out_file = g_file_new_for_path (file_path);
+-      out_stream = (GOutputStream *)g_file_create (out_file, G_FILE_CREATE_NONE, NULL, &error);
+-
+-      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS))
+-        {
+-          GFileIOStream *io_stream;
+-
+-          g_clear_error (&error);
+-          io_stream = g_file_open_readwrite (out_file, NULL, &error);
+-          if (io_stream)
+-            {
+-              g_object_set_data_full (G_OBJECT (task), "io-stream", io_stream, g_object_unref);
+-              out_stream = g_io_stream_get_output_stream (G_IO_STREAM (io_stream));
+-            }
+-        }
++      /* Replace what's there: writing over a file that exists would keep
++       * the end of it if the new content is shorter */
++      out_stream = (GOutputStream *)g_file_replace (out_file, NULL, FALSE,
++                                                    G_FILE_CREATE_REPLACE_DESTINATION,
++                                                    NULL, &error);
+ 
+       if (out_stream)
+         {
+-- 
+2.55.0
+

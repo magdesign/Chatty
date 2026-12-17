@@ -1,0 +1,82 @@
+From bbad21e39705ea45f689945e291a64296bdc1be8 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 01:35:31 +0200
+Subject: [PATCH 7/9] room: Make loading the joined members public
+
+cm_room_get_joined_members() is empty until the members are loaded,
+which only happens when they are needed to encrypt a message. Users
+of the library had no way to ask for them, e.g. to show who is in a
+room or the picture of the other person of a direct chat.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/cm-room-private.h |  7 -------
+ src/cm-room.c         | 15 +++++++++++++++
+ src/cm-room.h         |  7 +++++++
+ 3 files changed, 22 insertions(+), 7 deletions(-)
+
+diff --git a/src/cm-room-private.h b/src/cm-room-private.h
+index 3ce0f40..426d6f1 100644
+--- a/src/cm-room-private.h
++++ b/src/cm-room-private.h
+@@ -68,13 +68,6 @@ gboolean      cm_room_load_finish                  (CmRoom              *self,
+                                                     GAsyncResult        *result,
+                                                     GError             **error);
+ void          cm_room_save                         (CmRoom              *self);
+-void          cm_room_load_joined_members_async    (CmRoom              *self,
+-                                                    GCancellable        *cancellable,
+-                                                    GAsyncReadyCallback  callback,
+-                                                    gpointer             user_data);
+-gboolean      cm_room_load_joined_members_finish   (CmRoom              *self,
+-                                                    GAsyncResult        *result,
+-                                                    GError             **error);
+ void          cm_room_is_encrypted_async           (CmRoom              *self,
+                                                     GCancellable        *cancellable,
+                                                     GAsyncReadyCallback  callback,
+diff --git a/src/cm-room.c b/src/cm-room.c
+index 035ec63..2104078 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -2870,6 +2870,21 @@ get_joined_members_cb (GObject      *obj,
+     }
+ }
+ 
++/**
++ * cm_room_load_joined_members_async:
++ * @self: A #CmRoom
++ * @cancellable: (nullable): A #GCancellable
++ * @callback: (nullable): The callback to run when ready
++ * @user_data: The user data for @callback
++ *
++ * Load the members of the room, so that
++ * cm_room_get_joined_members() has them.  The list is
++ * empty until somebody asks for it: by default that's
++ * only done when the members are needed to encrypt a
++ * message.  Completes right away if the members are
++ * loaded already, and fails with %G_IO_ERROR_PENDING if
++ * they are being loaded.
++ */
+ void
+ cm_room_load_joined_members_async (CmRoom              *self,
+                                    GCancellable        *cancellable,
+diff --git a/src/cm-room.h b/src/cm-room.h
+index ba857d3..e6cb545 100644
+--- a/src/cm-room.h
++++ b/src/cm-room.h
+@@ -30,6 +30,13 @@ const char   *cm_room_get_name                    (CmRoom                *self);
+ const char   *cm_room_get_past_name               (CmRoom                *self);
+ gboolean      cm_room_is_encrypted                (CmRoom                *self);
+ GListModel   *cm_room_get_joined_members          (CmRoom                *self);
++void          cm_room_load_joined_members_async   (CmRoom                *self,
++                                                   GCancellable          *cancellable,
++                                                   GAsyncReadyCallback    callback,
++                                                   gpointer               user_data);
++gboolean      cm_room_load_joined_members_finish  (CmRoom                *self,
++                                                   GAsyncResult          *result,
++                                                   GError               **error);
+ GListModel   *cm_room_get_events_list             (CmRoom                *self);
+ gint64        cm_room_get_unread_notification_counts  (CmRoom                *self);
+ void          cm_room_get_avatar_async                (CmRoom                *self,
+-- 
+2.55.0
+
