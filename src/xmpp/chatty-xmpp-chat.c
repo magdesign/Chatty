@@ -104,6 +104,14 @@ xmpp_chat_message_edit_changed_cb (ChattyMessage     *message,
   g_assert (CHATTY_IS_MESSAGE (message));
   g_assert (CHATTY_DINO_IS_MESSAGE (dino_message));
 
+  chatty_message_set_can_delete (message, chatty_dino_message_get_can_delete (dino_message));
+
+  if (chatty_dino_message_get_deleted (dino_message)) {
+    chatty_message_set_can_edit (message, FALSE);
+    chatty_message_set_redacted (message);
+    return;
+  }
+
   if (!chatty_dino_message_get_is_file (dino_message))
     chatty_message_set_text (message, chatty_dino_message_get_body (dino_message));
   chatty_message_set_edited (message, chatty_dino_message_get_edited (dino_message));
@@ -248,9 +256,18 @@ xmpp_chat_message_new (ChattyXmppChat    *self,
   chatty_message_set_error_text (message, chatty_dino_message_get_error_text (dino_message));
   chatty_message_set_edited (message, chatty_dino_message_get_edited (dino_message));
   chatty_message_set_can_edit (message, chatty_dino_message_get_can_edit (dino_message));
+  chatty_message_set_can_delete (message, chatty_dino_message_get_can_delete (dino_message));
+  if (chatty_dino_message_get_deleted (dino_message))
+    chatty_message_set_redacted (message);
 
-  /* Text messages can be corrected by their sender */
+  /* Text messages can be corrected and deleted */
   if (!is_file) {
+    g_signal_connect_object (dino_message, "notify::deleted",
+                             G_CALLBACK (xmpp_chat_message_edit_changed_cb),
+                             message, G_CONNECT_SWAPPED);
+    g_signal_connect_object (dino_message, "notify::can-delete",
+                             G_CALLBACK (xmpp_chat_message_edit_changed_cb),
+                             message, G_CONNECT_SWAPPED);
     g_signal_connect_object (dino_message, "notify::body",
                              G_CALLBACK (xmpp_chat_message_edit_changed_cb),
                              message, G_CONNECT_SWAPPED);
@@ -725,6 +742,51 @@ chatty_xmpp_chat_send_message_finish (ChattyChat    *chat,
 }
 
 static void
+chatty_xmpp_chat_delete_message_async (ChattyChat          *chat,
+                                       ChattyMessage       *message,
+                                       GAsyncReadyCallback  callback,
+                                       gpointer             user_data)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+  g_autoptr(GTask) task = NULL;
+  ChattyDinoMessage *dino_message;
+  GError *error = NULL;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_xmpp_chat_delete_message_async);
+
+  dino_message = g_object_get_data (G_OBJECT (message), "dino-message");
+
+  if (!dino_message) {
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                             "The message isn't one of this chat");
+    return;
+  }
+
+  /* The message follows when libdino removed it */
+  chatty_dino_conversation_delete_message (self->conversation, dino_message, &error);
+
+  if (error)
+    g_task_return_error (task, error);
+  else
+    g_task_return_boolean (task, TRUE);
+}
+
+static gboolean
+chatty_xmpp_chat_delete_message_finish (ChattyChat    *chat,
+                                        GAsyncResult  *result,
+                                        GError       **error)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (chat));
+  g_assert (G_IS_TASK (result));
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
+static void
 xmpp_chat_edit_text_cb (GObject      *object,
                         GAsyncResult *result,
                         gpointer      user_data)
@@ -1071,6 +1133,8 @@ chatty_xmpp_chat_class_init (ChattyXmppChatClass *klass)
   chat_class->set_unread_count = chatty_xmpp_chat_set_unread_count;
   chat_class->send_message_async = chatty_xmpp_chat_send_message_async;
   chat_class->send_message_finish = chatty_xmpp_chat_send_message_finish;
+  chat_class->delete_message_async = chatty_xmpp_chat_delete_message_async;
+  chat_class->delete_message_finish = chatty_xmpp_chat_delete_message_finish;
   chat_class->edit_message_async = chatty_xmpp_chat_edit_message_async;
   chat_class->edit_message_finish = chatty_xmpp_chat_edit_message_finish;
   chat_class->get_encryption = chatty_xmpp_chat_get_encryption;
