@@ -20,24 +20,6 @@
       <description>Whether to send the status of the message if read</description>
     </key>
 
-    <key name="message-carbons" type="b">
-      <default>false</default>
-      <summary>Message carbon copies</summary>
-      <description>Share chat history among devices</description>
-    </key>
-
-    <key name="mam-enabled" type="b">
-      <default>true</default>
-      <summary>Enable Message Archive Management</summary>
-      <description>Enable MAM archive synchronization from the server</description>
-    </key>
-
-    <key name="purple-enabled" type="b">
-      <default>true</default>
-      <summary>Enable purple</summary>
-      <description>Enable purple accounts</description>
-    </key>
-
     <key name="send-typing" type="b">
       <default>false</default>
       <summary>Send typing notifications</summary>
@@ -60,12 +42,6 @@
       <default>true</default>
       <summary>Render Attachments</summary>
       <description>Whether to Render Attachments or not</description>
-    </key>
-
-    <key name="blur-idle-buddies" type="b">
-      <default>true</default>
-      <summary>Mark Idle users differently</summary>
-      <description>Mark Idle users differently</description>
     </key>
 
     <key name="indicate-unknown-contacts" type="b">

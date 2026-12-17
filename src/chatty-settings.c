@@ -57,19 +57,15 @@ enum {
   PROP_0,
   PROP_FIRST_START,
   PROP_SEND_RECEIPTS,
-  PROP_MESSAGE_CARBONS,
   PROP_SEND_TYPING,
   PROP_STRIP_URL_TRACKING_IDS,
   PROP_STRIP_URL_TRACKING_IDS_DIALOG,
   PROP_RENDER_ATTACHMENTS,
-  PROP_BLUR_IDLE_BUDDIES,
   PROP_INDICATE_UNKNOWN_CONTACTS,
   PROP_CONVERT_EMOTICONS,
   PROP_RETURN_SENDS_MESSAGE,
   PROP_REQUEST_SMS_DELIVERY_REPORTS,
   PROP_CLEAR_OUT_STUCK_SMS,
-  PROP_MAM_ENABLED,
-  PROP_PURPLE_ENABLED,
   N_PROPS
 };
 
@@ -93,14 +89,6 @@ chatty_settings_get_property (GObject    *object,
       g_value_set_boolean (value, chatty_settings_get_send_receipts (self));
       break;
 
-    case PROP_MESSAGE_CARBONS:
-      g_value_set_boolean (value, chatty_settings_get_message_carbons (self));
-      break;
-
-    case PROP_MAM_ENABLED:
-      g_value_set_boolean (value, chatty_settings_get_mam_enabled (self));
-      break;
-
     case PROP_SEND_TYPING:
       g_value_set_boolean (value, chatty_settings_get_send_typing (self));
       break;
@@ -115,10 +103,6 @@ chatty_settings_get_property (GObject    *object,
 
     case PROP_RENDER_ATTACHMENTS:
       g_value_set_boolean (value, chatty_settings_get_render_attachments (self));
-      break;
-
-    case PROP_BLUR_IDLE_BUDDIES:
-      g_value_set_boolean (value, chatty_settings_get_blur_idle_buddies (self));
       break;
 
     case PROP_INDICATE_UNKNOWN_CONTACTS:
@@ -139,10 +123,6 @@ chatty_settings_get_property (GObject    *object,
 
     case PROP_CLEAR_OUT_STUCK_SMS:
       g_value_set_boolean (value, chatty_settings_get_clear_out_stuck_sms (self));
-      break;
-
-    case PROP_PURPLE_ENABLED:
-      g_value_set_boolean (value, chatty_settings_get_purple_enabled (self));
       break;
 
     default:
@@ -172,16 +152,6 @@ chatty_settings_set_property (GObject      *object,
                               g_value_get_boolean (value));
       break;
 
-    case PROP_MESSAGE_CARBONS:
-      g_settings_set_boolean (self->settings, "message-carbons",
-                              g_value_get_boolean (value));
-      break;
-
-    case PROP_MAM_ENABLED:
-      g_settings_set_boolean (self->settings, "mam-enabled",
-                              g_value_get_boolean (value));
-      break;
-
     case PROP_SEND_TYPING:
       g_settings_set_boolean (self->settings, "send-typing",
                               g_value_get_boolean (value));
@@ -198,11 +168,6 @@ chatty_settings_set_property (GObject      *object,
 
     case PROP_RENDER_ATTACHMENTS:
       g_settings_set_boolean (self->settings, "render-attachments",
-                              g_value_get_boolean (value));
-      break;
-
-    case PROP_BLUR_IDLE_BUDDIES:
-      g_settings_set_boolean (self->settings, "blur-idle-buddies",
                               g_value_get_boolean (value));
       break;
 
@@ -230,11 +195,6 @@ chatty_settings_set_property (GObject      *object,
       chatty_settings_set_clear_out_stuck_sms (self, g_value_get_boolean (value));
       break;
 
-    case PROP_PURPLE_ENABLED:
-      g_settings_set_boolean (self->settings, "purple-enabled",
-                              g_value_get_boolean (value));
-      break;
-
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
       break;
@@ -250,20 +210,12 @@ chatty_settings_constructed (GObject *object)
 
   g_settings_bind (self->settings, "send-receipts",
                    self, "send-receipts", G_SETTINGS_BIND_DEFAULT);
-  g_settings_bind (self->settings, "message-carbons",
-                   self, "message-carbons", G_SETTINGS_BIND_DEFAULT);
-  g_settings_bind (self->settings, "mam-enabled",
-                   self, "mam-enabled", G_SETTINGS_BIND_DEFAULT);
-  g_settings_bind (self->settings, "purple-enabled",
-                   self, "purple-enabled", G_SETTINGS_BIND_DEFAULT);
   g_settings_bind (self->settings, "send-typing",
                    self, "send-typing", G_SETTINGS_BIND_DEFAULT);
   g_settings_bind (self->settings, "strip-url-tracking-id",
                    self, "strip-url-tracking-id", G_SETTINGS_BIND_DEFAULT);
   g_settings_bind (self->settings, "render-attachments",
                    self, "render-attachments", G_SETTINGS_BIND_DEFAULT);
-  g_settings_bind (self->settings, "blur-idle-buddies",
-                   self, "blur-idle-buddies", G_SETTINGS_BIND_DEFAULT);
   g_settings_bind (self->settings, "indicate-unknown-contacts",
                    self, "indicate-unknown-contacts", G_SETTINGS_BIND_DEFAULT);
   g_settings_bind (self->settings, "return-sends-message",
@@ -315,27 +267,6 @@ chatty_settings_class_init (ChattySettingsClass *klass)
                           FALSE,
                           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
-  properties[PROP_MESSAGE_CARBONS] =
-    g_param_spec_boolean ("message-carbons",
-                          "Message Carbons",
-                          "Share chat history among devices",
-                          FALSE,
-                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
-
-  properties[PROP_MAM_ENABLED] =
-    g_param_spec_boolean ("mam-enabled",
-                          "MAM is Enabled",
-                          "Synchronize MAM Message Archive",
-                          FALSE,
-                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
-
-  properties[PROP_PURPLE_ENABLED] =
-    g_param_spec_boolean ("purple-enabled",
-                          "Enable purple",
-                          "Enable purple accounts",
-                          FALSE,
-                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
-
   properties[PROP_SEND_TYPING] =
     g_param_spec_boolean ("send-typing",
                           "Send Typing",
@@ -361,13 +292,6 @@ chatty_settings_class_init (ChattySettingsClass *klass)
     g_param_spec_boolean ("render-attachments",
                           "Render Attachments",
                           "Render Attachments for Messages",
-                          FALSE,
-                          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
-
-  properties[PROP_BLUR_IDLE_BUDDIES] =
-    g_param_spec_boolean ("blur-idle-buddies",
-                          "Blur Idle Buddies",
-                          "Blur Idle Buddies",
                           FALSE,
                           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
@@ -471,49 +395,6 @@ chatty_settings_get_send_receipts (ChattySettings *self)
   g_return_val_if_fail (CHATTY_IS_SETTINGS (self), FALSE);
 
   return g_settings_get_boolean (self->settings, "send-receipts");
-}
-
-/**
- * chatty_settings_get_message_carbons:
- * @self: A #ChattySettings
- *
- * Get whether the chat history is shared among devices.
- *
- * Returns: %TRUE if message carbons should be sent.
- * %FALSE otherwise.
- */
-gboolean
-chatty_settings_get_message_carbons (ChattySettings *self)
-{
-  g_return_val_if_fail (CHATTY_IS_SETTINGS (self), FALSE);
-
-  return g_settings_get_boolean (self->settings, "message-carbons");
-}
-
-/**
- * chatty_settings_get_mam_enabled:
- * @self: A #ChattySettings
- *
- * Get if the application should use Message Archive Management
- * when its support is discovered.
- *
- * Returns: %TRUE if the MAM query should be sent.
- * %FALSE otherwise.
- */
-gboolean
-chatty_settings_get_mam_enabled (ChattySettings *self)
-{
-  g_return_val_if_fail (CHATTY_IS_SETTINGS (self), FALSE);
-
-  return g_settings_get_boolean (self->settings, "mam-enabled");
-}
-
-gboolean
-chatty_settings_get_purple_enabled (ChattySettings *self)
-{
-  g_return_val_if_fail (CHATTY_IS_SETTINGS (self), FALSE);
-
-  return g_settings_get_boolean (self->settings, "purple-enabled");
 }
 
 /**
@@ -630,14 +511,6 @@ chatty_settings_get_render_attachments (ChattySettings *self)
   g_return_val_if_fail (CHATTY_IS_SETTINGS (self), FALSE);
 
   return g_settings_get_boolean (self->settings, "render-attachments");
-}
-
-gboolean
-chatty_settings_get_blur_idle_buddies (ChattySettings *self)
-{
-  g_return_val_if_fail (CHATTY_IS_SETTINGS (self), FALSE);
-
-  return g_settings_get_boolean (self->settings, "blur-idle-buddies");
 }
 
 gboolean

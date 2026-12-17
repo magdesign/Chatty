@@ -34,19 +34,15 @@ G_DECLARE_FINAL_TYPE (ChattySettings, chatty_settings, CHATTY, SETTINGS, GObject
 ChattySettings *chatty_settings_get_default                  (void);
 gboolean        chatty_settings_get_first_start              (ChattySettings *self);
 gboolean        chatty_settings_get_send_receipts            (ChattySettings *self);
-gboolean        chatty_settings_get_message_carbons          (ChattySettings *self);
 gboolean        chatty_settings_get_send_typing              (ChattySettings *self);
 gboolean        chatty_settings_get_strip_url_tracking_ids   (ChattySettings *self);
 gboolean        chatty_settings_get_strip_url_tracking_ids_dialog   (ChattySettings *self);
 void            chatty_settings_set_strip_url_tracking_ids_dialog   (ChattySettings *self,
                                                                      gboolean shown);
 gboolean        chatty_settings_get_render_attachments       (ChattySettings *self);
-gboolean        chatty_settings_get_blur_idle_buddies        (ChattySettings *self);
 gboolean        chatty_settings_get_indicate_unknown_contacts (ChattySettings *self);
 gboolean        chatty_settings_get_convert_emoticons        (ChattySettings *self);
 gboolean        chatty_settings_get_return_sends_message     (ChattySettings *self);
-gboolean        chatty_settings_get_mam_enabled              (ChattySettings *self);
-gboolean        chatty_settings_get_purple_enabled           (ChattySettings *self);
 gboolean        chatty_settings_get_window_maximized         (ChattySettings *self);
 void            chatty_settings_set_window_maximized         (ChattySettings *self,
                                                               gboolean        maximized);
