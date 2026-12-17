@@ -1,0 +1,45 @@
+From aeab4d3f613c8484a589f614709ef920e050cb42 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Thu, 17 Dec 2026 23:19:29 +0200
+Subject: [PATCH] libdino: Tell more about failed HTTP uploads
+
+A failed upload was only logged with the HTTP status code. Add the
+host, the size and type that were sent and what the server put into
+the body of its answer, which usually is the reason.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ libdino/src/file_transfer/http_transfer.vala | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/libdino/src/file_transfer/http_transfer.vala b/libdino/src/file_transfer/http_transfer.vala
+index e61696cd..7305260f 100644
+--- a/libdino/src/file_transfer/http_transfer.vala
++++ b/libdino/src/file_transfer/http_transfer.vala
+@@ -124,10 +124,21 @@ namespace Dino {
+                 put_message.request_headers.append(entry.key, entry.value);
+             }
+             try {
+-                yield session.send_async(put_message, GLib.Priority.LOW, file_transfer.cancellable);
++                InputStream response = yield session.send_async(put_message, GLib.Priority.LOW, file_transfer.cancellable);
+ 
+                 if (put_message.status_code < 200 || put_message.status_code >= 300) {
+-                    throw new FileSendError.UPLOAD_FAILED("HTTP status code %s".printf(put_message.status_code.to_string()));
++                    // Servers tend to say in the body what they didn't like
++                    string detail = "";
++                    try {
++                        Bytes body = yield response.read_bytes_async(512, GLib.Priority.LOW, file_transfer.cancellable);
++                        detail = ((string) body.get_data()).make_valid((ssize_t) body.get_size()).strip();
++                    } catch (Error e) {
++                        // The status code has to do
++                    }
++                    throw new FileSendError.UPLOAD_FAILED("HTTP status code %s (%s) from %s for %s bytes of %s%s".printf(
++                            put_message.status_code.to_string(), put_message.reason_phrase ?? "", transfer_host,
++                            upload_size.to_string(), file_transfer.content_type.get_mime_type(),
++                            detail != "" ? ": " + detail : ""));
+                 }
+             } catch (Error e) {
+                 throw new FileSendError.UPLOAD_FAILED("HTTP upload error: %s".printf(e.message));
+-- 
+2.55.0
+
