@@ -39,6 +39,8 @@ struct _ChattyXmppAccount
 
   GListStore        *chat_list;
   GListStore        *buddy_list;
+  /* Has the picture of the account */
+  ChattyXmppBuddy   *avatar_buddy;
 
   /* OMEMO fingerprints: of this device and of the account's other ones */
   GtkStringObject   *device_fp;
@@ -603,6 +605,32 @@ chatty_xmpp_account_set_name (ChattyItem *item,
   chatty_dino_account_set_alias (self->dino_account, name);
 }
 
+static void
+xmpp_account_avatar_changed_cb (ChattyXmppAccount *self)
+{
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  g_signal_emit_by_name (self, "avatar-changed", 0);
+}
+
+static GdkPixbuf *
+chatty_xmpp_account_get_avatar (ChattyItem *item)
+{
+  ChattyXmppAccount *self = (ChattyXmppAccount *)item;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  if (!self->avatar_buddy) {
+    self->avatar_buddy = chatty_xmpp_buddy_new (self->username, NULL);
+    chatty_xmpp_buddy_set_dino_account (self->avatar_buddy, self->dino_account);
+    g_signal_connect_object (self->avatar_buddy, "avatar-changed",
+                             G_CALLBACK (xmpp_account_avatar_changed_cb),
+                             self, G_CONNECT_SWAPPED);
+  }
+
+  return chatty_item_get_avatar (CHATTY_ITEM (self->avatar_buddy));
+}
+
 static const char *
 chatty_xmpp_account_get_username (ChattyItem *item)
 {
@@ -623,6 +651,7 @@ chatty_xmpp_account_finalize (GObject *object)
 
   g_clear_object (&self->chat_list);
   g_clear_object (&self->buddy_list);
+  g_clear_object (&self->avatar_buddy);
   g_clear_object (&self->fp_list);
   g_clear_object (&self->device_fp);
   g_clear_object (&self->dino_account);
@@ -644,6 +673,7 @@ chatty_xmpp_account_class_init (ChattyXmppAccountClass *klass)
   item_class->get_name = chatty_xmpp_account_get_name;
   item_class->set_name = chatty_xmpp_account_set_name;
   item_class->get_username = chatty_xmpp_account_get_username;
+  item_class->get_avatar = chatty_xmpp_account_get_avatar;
 
   account_class->get_protocol_name = chatty_xmpp_account_get_protocol_name;
   account_class->get_status = chatty_xmpp_account_get_status;

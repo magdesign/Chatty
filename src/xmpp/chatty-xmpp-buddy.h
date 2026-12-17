@@ -10,6 +10,7 @@
 #include <glib-object.h>
 
 #include "chatty-account.h"
+#include "chatty-dino.h"
 #include "chatty-item.h"
 
 G_BEGIN_DECLS
@@ -26,5 +27,7 @@ ChattyXmppBuddy *chatty_xmpp_buddy_new_contact (ChattyAccount   *account,
 ChattyAccount   *chatty_xmpp_buddy_get_account (ChattyXmppBuddy *self);
 void             chatty_xmpp_buddy_set_name    (ChattyXmppBuddy *self,
                                                 const char      *name);
+void             chatty_xmpp_buddy_set_dino_account (ChattyXmppBuddy   *self,
+                                                     ChattyDinoAccount *dino_account);
 
 G_END_DECLS

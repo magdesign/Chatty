@@ -16,6 +16,7 @@
 
 #include "chatty-application.h"
 #include "chatty-file.h"
+#include "chatty-xmpp-account.h"
 #include "chatty-xmpp-buddy.h"
 #include "chatty-xmpp-chat.h"
 #include "chatty-log.h"
@@ -45,6 +46,8 @@ struct _ChattyXmppChat
   GListStore             *buddy_list;
   /* The senders of the messages by address */
   GHashTable             *buddies;
+  /* Has the picture of the contact or the group chat */
+  ChattyXmppBuddy        *avatar_buddy;
 
   ChattyItemState         visibility_state;
   time_t                  last_message_time;
@@ -120,6 +123,9 @@ xmpp_chat_get_sender (ChattyXmppChat    *self,
 
   if (!buddy) {
     buddy = chatty_xmpp_buddy_new (address, chatty_dino_message_get_sender_name (dino_message));
+    if (self->account)
+      chatty_xmpp_buddy_set_dino_account (buddy,
+                                          chatty_xmpp_account_get_dino_account (CHATTY_XMPP_ACCOUNT (self->account)));
     g_hash_table_insert (self->buddies, g_steal_pointer (&address), buddy);
   }
 
@@ -872,6 +878,36 @@ chatty_xmpp_chat_set_state (ChattyItem      *item,
 }
 
 static void
+xmpp_chat_avatar_changed_cb (ChattyXmppChat *self)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  g_signal_emit_by_name (self, "avatar-changed", 0);
+}
+
+static GdkPixbuf *
+chatty_xmpp_chat_get_avatar (ChattyItem *item)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)item;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  if (!self->avatar_buddy && self->account) {
+    self->avatar_buddy = chatty_xmpp_buddy_new (self->chat_id, NULL);
+    chatty_xmpp_buddy_set_dino_account (self->avatar_buddy,
+                                        chatty_xmpp_account_get_dino_account (CHATTY_XMPP_ACCOUNT (self->account)));
+    g_signal_connect_object (self->avatar_buddy, "avatar-changed",
+                             G_CALLBACK (xmpp_chat_avatar_changed_cb),
+                             self, G_CONNECT_SWAPPED);
+  }
+
+  if (!self->avatar_buddy)
+    return NULL;
+
+  return chatty_item_get_avatar (CHATTY_ITEM (self->avatar_buddy));
+}
+
+static void
 chatty_xmpp_chat_finalize (GObject *object)
 {
   ChattyXmppChat *self = (ChattyXmppChat *)object;
@@ -882,6 +918,7 @@ chatty_xmpp_chat_finalize (GObject *object)
   g_clear_object (&self->message_list);
   g_clear_object (&self->buddy_list);
   g_clear_pointer (&self->buddies, g_hash_table_unref);
+  g_clear_object (&self->avatar_buddy);
   g_clear_object (&self->conversation);
   g_clear_weak_pointer (&self->account);
   g_clear_pointer (&self->chat_id, g_free);
@@ -904,6 +941,7 @@ chatty_xmpp_chat_class_init (ChattyXmppChatClass *klass)
   item_class->get_username = chatty_xmpp_chat_get_username;
   item_class->get_state = chatty_xmpp_chat_get_state;
   item_class->set_state = chatty_xmpp_chat_set_state;
+  item_class->get_avatar = chatty_xmpp_chat_get_avatar;
 
   chat_class->is_im = chatty_xmpp_chat_is_im;
   chat_class->get_chat_name = chatty_xmpp_chat_get_chat_name;
