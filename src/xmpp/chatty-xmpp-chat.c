@@ -91,6 +91,21 @@ xmpp_chat_message_state_changed_cb (ChattyMessage     *message,
   chatty_message_set_status (message, xmpp_chat_get_message_status (dino_message), 0);
 }
 
+/* The sender corrected the message, or it's the one the user can correct now */
+static void
+xmpp_chat_message_edit_changed_cb (ChattyMessage     *message,
+                                   GParamSpec        *pspec,
+                                   ChattyDinoMessage *dino_message)
+{
+  g_assert (CHATTY_IS_MESSAGE (message));
+  g_assert (CHATTY_DINO_IS_MESSAGE (dino_message));
+
+  if (!chatty_dino_message_get_is_file (dino_message))
+    chatty_message_set_text (message, chatty_dino_message_get_body (dino_message));
+  chatty_message_set_edited (message, chatty_dino_message_get_edited (dino_message));
+  chatty_message_set_can_edit (message, chatty_dino_message_get_can_edit (dino_message));
+}
+
 static ChattyItem *
 xmpp_chat_get_sender (ChattyXmppChat    *self,
                       ChattyDinoMessage *dino_message)
@@ -224,6 +239,21 @@ xmpp_chat_message_new (ChattyXmppChat    *self,
   }
 
   chatty_message_set_error_text (message, chatty_dino_message_get_error_text (dino_message));
+  chatty_message_set_edited (message, chatty_dino_message_get_edited (dino_message));
+  chatty_message_set_can_edit (message, chatty_dino_message_get_can_edit (dino_message));
+
+  /* Text messages can be corrected by their sender */
+  if (!is_file) {
+    g_signal_connect_object (dino_message, "notify::body",
+                             G_CALLBACK (xmpp_chat_message_edit_changed_cb),
+                             message, G_CONNECT_SWAPPED);
+    g_signal_connect_object (dino_message, "notify::edited",
+                             G_CALLBACK (xmpp_chat_message_edit_changed_cb),
+                             message, G_CONNECT_SWAPPED);
+    g_signal_connect_object (dino_message, "notify::can-edit",
+                             G_CALLBACK (xmpp_chat_message_edit_changed_cb),
+                             message, G_CONNECT_SWAPPED);
+  }
 
   /* Sent messages change their state as they are delivered and read.
    * Why a message failed may get known after it was marked as failed. */
@@ -643,6 +673,68 @@ chatty_xmpp_chat_send_message_finish (ChattyChat    *chat,
   return g_task_propagate_boolean (G_TASK (result), error);
 }
 
+static void
+xmpp_chat_edit_text_cb (GObject      *object,
+                        GAsyncResult *result,
+                        gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  GError *error = NULL;
+
+  g_assert (G_IS_TASK (task));
+
+  chatty_dino_conversation_edit_text_finish (CHATTY_DINO_CONVERSATION (object), result, &error);
+
+  if (error)
+    g_task_return_error (task, error);
+  else
+    g_task_return_boolean (task, TRUE);
+}
+
+static void
+chatty_xmpp_chat_edit_message_async (ChattyChat          *chat,
+                                     ChattyMessage       *message,
+                                     const char          *text,
+                                     GAsyncReadyCallback  callback,
+                                     gpointer             user_data)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+  g_autoptr(GTask) task = NULL;
+  ChattyDinoMessage *dino_message;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+  g_assert (text && *text);
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_xmpp_chat_edit_message_async);
+
+  dino_message = g_object_get_data (G_OBJECT (message), "dino-message");
+
+  if (!dino_message) {
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                             "The message isn't one of this chat");
+    return;
+  }
+
+  /* libdino stores the correction and sends it, now or when the account
+   * is back online.  The message follows on its own. */
+  chatty_dino_conversation_edit_text (self->conversation, dino_message, text,
+                                      xmpp_chat_edit_text_cb,
+                                      g_steal_pointer (&task));
+}
+
+static gboolean
+chatty_xmpp_chat_edit_message_finish (ChattyChat    *chat,
+                                      GAsyncResult  *result,
+                                      GError       **error)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (chat));
+  g_assert (G_IS_TASK (result));
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
 static ChattyEncryption
 chatty_xmpp_chat_get_encryption (ChattyChat *chat)
 {
@@ -828,6 +920,8 @@ chatty_xmpp_chat_class_init (ChattyXmppChatClass *klass)
   chat_class->set_unread_count = chatty_xmpp_chat_set_unread_count;
   chat_class->send_message_async = chatty_xmpp_chat_send_message_async;
   chat_class->send_message_finish = chatty_xmpp_chat_send_message_finish;
+  chat_class->edit_message_async = chatty_xmpp_chat_edit_message_async;
+  chat_class->edit_message_finish = chatty_xmpp_chat_edit_message_finish;
   chat_class->get_encryption = chatty_xmpp_chat_get_encryption;
   chat_class->set_encryption = chatty_xmpp_chat_set_encryption;
   chat_class->set_encryption_async = chatty_xmpp_chat_set_encryption_async;
