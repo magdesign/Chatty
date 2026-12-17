@@ -15,7 +15,6 @@
 #include <glib/gi18n.h>
 
 #include "chatty-mm-chat.h"
-#include "chatty-purple.h"
 #include "chatty-settings.h"
 #include "chatty-message-row.h"
 #include "chatty-message-bar.h"
@@ -183,11 +182,6 @@ chatty_chat_page_update (ChattyChatPage *self)
   g_assert (CHATTY_IS_CHAT_PAGE (self));
 
   protocol = chatty_item_get_protocols (CHATTY_ITEM (self->chat));
-
-#ifdef PURPLE_ENABLED
-  if (chatty_chat_is_im (self->chat) && CHATTY_IS_PP_CHAT (self->chat))
-    chatty_pp_chat_load_encryption_status (CHATTY_PP_CHAT (self->chat));
-#endif
 
   adw_status_page_set_icon_name (ADW_STATUS_PAGE (self->no_message_status), icon);
   if (protocol == CHATTY_PROTOCOL_MMS) {

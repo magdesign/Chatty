@@ -21,7 +21,6 @@
 #include "chatty-list-row.h"
 #include "chatty-ma-chat.h"
 #include "chatty-mm-chat.h"
-#include "chatty-purple.h"
 #include "chatty-chat-list.h"
 #include "chatty-log.h"
 

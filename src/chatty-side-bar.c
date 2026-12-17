@@ -17,7 +17,6 @@
 #include "chatty-application.h"
 #include "chatty-manager.h"
 #include "chatty-mm-account.h"
-#include "chatty-purple.h"
 #include "chatty-chat-list.h"
 #include "chatty-selectable-row.h"
 #include "chatty-side-bar.h"
@@ -355,13 +354,6 @@ chatty_side_bar_init (ChattySideBar *self)
   side_bar_add_selectable_row (self, _("Any Protocol"), CHATTY_PROTOCOL_ANY, TRUE);
   side_bar_add_selectable_row (self, _("Matrix"), CHATTY_PROTOCOL_MATRIX, FALSE);
   side_bar_add_selectable_row (self, _("SMS/MMS"), CHATTY_PROTOCOL_MMS_SMS, FALSE);
-
-#ifdef PURPLE_ENABLED
-  side_bar_add_selectable_row (self, _("XMPP"), CHATTY_PROTOCOL_XMPP, FALSE);
-
-  if (chatty_purple_has_telegram_loaded (chatty_purple_get_default ()))
-    side_bar_add_selectable_row (self, _("Telegram"), CHATTY_PROTOCOL_TELEGRAM, FALSE);
-#endif
 }
 
 GtkWidget *

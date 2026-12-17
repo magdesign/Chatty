@@ -15,7 +15,6 @@
 
 #include <glib/gi18n.h>
 
-#include "chatty-purple.h"
 #include "chatty-contact.h"
 #include "chatty-contact-list.h"
 #include "chatty-chat.h"
@@ -55,9 +54,6 @@ static gboolean
 chatty_list_row_item_is_valid (ChattyItem *item)
 {
   return CHATTY_IS_CONTACT (item) ||
-#ifdef PURPLE_ENABLED
-    CHATTY_IS_PP_BUDDY (item) ||
-#endif
     CHATTY_IS_CHAT (item);
 }
 
@@ -112,31 +108,6 @@ chatty_list_row_update_last_modified (ChattyListRow *self)
   return G_SOURCE_CONTINUE;
 }
 
-#ifdef PURPLE_ENABLED
-static char *
-list_row_user_flag_to_str (ChattyUserFlag flags)
-{
-  const char *color_tag;
-  const char *status;
-
-  if (flags & CHATTY_USER_FLAG_OWNER) {
-    status = _("Owner");
-    color_tag = "<span color='#4d86ff'>";
-  } else if (flags & CHATTY_USER_FLAG_MODERATOR) {
-    status = _("Moderator");
-    color_tag = "<span color='#66e6ff'>";
-  } else if (flags & CHATTY_USER_FLAG_MEMBER) {
-    status = _("Member");
-    color_tag = "<span color='#c0c0c0'>";
-  } else {
-    color_tag = "<span color='#000000'>";
-    status = "";
-  }
-
-  return g_strconcat (color_tag, status, "</span>", NULL);
-}
-#endif
-
 static void
 chatty_list_row_call_copy_number (GtkWidget  *widget,
                                   const char *action_name,
@@ -167,25 +138,6 @@ chatty_list_row_update (ChattyListRow *self)
 
   g_assert (CHATTY_IS_LIST_ROW (self));
   g_assert (CHATTY_IS_ITEM (self->item));
-
-#ifdef PURPLE_ENABLED
-  if (CHATTY_IS_PP_BUDDY (self->item)) {
-    if (chatty_pp_buddy_get_buddy (CHATTY_PP_BUDDY (self->item))) { /* Buddy in contact list */
-      ChattyAccount *account;
-
-      account = chatty_pp_buddy_get_account (CHATTY_PP_BUDDY (self->item));
-      subtitle = chatty_item_get_username (CHATTY_ITEM (account));
-    } else { /* Buddy in chat list */
-      g_autofree char *markup = NULL;
-      ChattyUserFlag flag;
-
-      flag = chatty_pp_buddy_get_flags (CHATTY_PP_BUDDY (self->item));
-      markup = list_row_user_flag_to_str (flag);
-      gtk_label_set_markup (GTK_LABEL (self->subtitle), markup);
-      gtk_widget_set_visible (self->subtitle, TRUE);
-    }
-  } else
-#endif
 
   if (CHATTY_IS_CONTACT (self->item)) {
     g_autofree gchar *type = NULL;
@@ -226,11 +178,7 @@ chatty_list_row_update (ChattyListRow *self)
       ChattySettings *settings;
       g_autofree char *message_stripped = NULL;
 
-#ifdef PURPLE_ENABLED
-      message_stripped = purple_markup_strip_html (last_message);
-#else
       message_stripped = g_strdup (last_message);
-#endif
       g_strstrip (message_stripped);
 
       /* Most chat programs replace newline with a space for the preview */

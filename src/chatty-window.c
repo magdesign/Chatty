@@ -20,7 +20,6 @@
 #include "chatty-window.h"
 #include "chatty-history.h"
 #include "chatty-manager.h"
-#include "chatty-purple.h"
 #include "chatty-settings.h"
 #include "chatty-mm-chat.h"
 #include "chatty-chat-list.h"
@@ -124,12 +123,6 @@ chatty_window_open_item (ChattyWindow *self,
     return;
   }
 
-#ifdef PURPLE_ENABLED
-  if (CHATTY_IS_PP_BUDDY (item) ||
-      CHATTY_IS_PP_CHAT (item))
-    chatty_purple_start_chat (chatty_purple_get_default (), item);
-#endif
-
   if (CHATTY_IS_MM_CHAT (item)) {
     chatty_window_open_chat (CHATTY_WINDOW (self), CHATTY_CHAT (item));
   }
@@ -190,12 +183,7 @@ window_chat_list_selection_changed (ChattyWindow   *self,
 
   chatty_window_enable_per_chat_actions (self, TRUE);
 
-#ifdef PURPLE_ENABLED
-  if (CHATTY_IS_PP_CHAT (chat))
-    chatty_window_open_item (self, CHATTY_ITEM (chat));
-  else
-#endif
-    chatty_window_open_chat (self, chat);
+  chatty_window_open_chat (self, chat);
 }
 
 /*
@@ -441,11 +429,6 @@ window_delete_chat_response_cb (AdwMessageDialog *dialog,
 
     chatty_history_delete_chat (chatty_manager_get_history (self->manager),
                                 chat);
-#ifdef PURPLE_ENABLED
-    if (CHATTY_IS_PP_CHAT (chat)) {
-      chatty_pp_chat_delete (CHATTY_PP_CHAT (chat));
-    } else
-#endif
     if (CHATTY_IS_MM_CHAT (chat)) {
       chatty_mm_chat_delete (CHATTY_MM_CHAT (chat));
     } else {

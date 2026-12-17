@@ -15,7 +15,6 @@
 #include <adwaita.h>
 
 #include "chatty-chat.h"
-#include "chatty-purple.h"
 #include "chatty-list-row.h"
 #include "chatty-manager.h"
 #include "chatty-contact-list.h"
@@ -159,23 +158,7 @@ contact_list_filter_item_cb (ChattyItem        *item,
     return FALSE;
   }
 
-#ifdef PURPLE_ENABLED
-  if (CHATTY_IS_PP_BUDDY (item)) {
-    account = chatty_pp_buddy_get_account (CHATTY_PP_BUDDY (item));
-
-    if (chatty_account_get_status (account) != CHATTY_CONNECTED)
-      return FALSE;
-  }
-#endif
-
   if (CHATTY_IS_CHAT (item)) {
-#ifdef PURPLE_ENABLED
-    /* Hide chat if it's buddy chat as the buddy is shown separately */
-    if (CHATTY_IS_PP_CHAT (item) &&
-        chatty_pp_chat_get_purple_buddy (CHATTY_PP_CHAT (item)))
-      return FALSE;
-#endif
-
     account = chatty_chat_get_account (CHATTY_CHAT (item));
 
     if (!account || chatty_account_get_status (account) != CHATTY_CONNECTED)
