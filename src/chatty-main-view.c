@@ -21,6 +21,7 @@
 #include "chatty-ma-key-chat.h"
 #include "chatty-ma-chat.h"
 #include "chatty-mm-chat.h"
+#include "chatty-xmpp-chat.h"
 #include "chatty-history.h"
 #include "chatty-invite-page.h"
 #include "chatty-verification-page.h"
@@ -246,8 +247,10 @@ chatty_main_view_set_item (ChattyMainView *self,
 
   if (item) {
     gtk_widget_set_visible (self->leave_button, !CHATTY_IS_MM_CHAT (item));
-    /* We can't delete MaChat */
-    gtk_widget_set_visible (self->delete_button, !CHATTY_IS_MA_CHAT (item));
+    /* We can't delete MaChat.  XMPP chats are closed by leaving them,
+     * their history can't be deleted. */
+    gtk_widget_set_visible (self->delete_button,
+                            !CHATTY_IS_MA_CHAT (item) && !CHATTY_IS_XMPP_CHAT (item));
 
     if (CHATTY_IS_MM_CHAT (item)) {
       GListModel *users;
