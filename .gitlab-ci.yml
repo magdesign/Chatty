@@ -75,7 +75,6 @@ build-alpine-edge:
         meson
         modemmanager-dev
         olm-dev
-        pidgin-dev
         cyrus-sasl
         appstream-glib
         desktop-file-utils
@@ -135,7 +134,6 @@ test:alpine-edge:
         meson
         modemmanager-dev
         olm-dev
-        pidgin-dev
         cyrus-sasl
         appstream-glib
         desktop-file-utils
