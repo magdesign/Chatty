@@ -19,7 +19,6 @@
 
 #include "chatty-manager.h"
 #include "chatty-chat.h"
-#include "chatty-purple.h"
 #include "chatty-contact-list.h"
 #include "chatty-list-row.h"
 #include "chatty-mm-account.h"
@@ -329,25 +328,6 @@ new_chat_dialog_apply_button_clicked_cb (ChattyNewChatDialog *self)
   g_assert (CHATTY_IS_NEW_CHAT_DIALOG (self));
 
   if (gtk_stack_get_visible_child (GTK_STACK (self->main_stack)) == self->add_contact_view) {
-#ifdef PURPLE_ENABLED
-    GPtrArray *buddies;
-    const char *who, *alias;
-
-    g_assert (CHATTY_IS_NEW_CHAT_DIALOG (self));
-
-    if (!gtk_widget_get_sensitive (self->apply_button))
-      return;
-
-    buddies = g_ptr_array_new_full (1, g_free);
-
-    who = gtk_editable_get_text (GTK_EDITABLE (self->contact_name_entry));
-    alias = gtk_editable_get_text (GTK_EDITABLE (self->contact_alias_entry));
-    chatty_pp_account_add_buddy (CHATTY_PP_ACCOUNT (self->selected_account), who, alias);
-
-    g_ptr_array_add (buddies, g_strdup (who));
-    chatty_account_start_direct_chat_async (self->selected_account, buddies, NULL, NULL);
-#endif
-
     gtk_widget_set_visible (GTK_WIDGET (self), FALSE);
   } else if (gtk_stack_get_visible_child (GTK_STACK (self->main_stack)) == self->contact_list_view) {
     GListModel *model;

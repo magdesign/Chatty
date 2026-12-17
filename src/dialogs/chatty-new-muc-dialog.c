@@ -15,7 +15,6 @@
 #include <glib-object.h>
 
 #include "chatty-window.h"
-#include "chatty-purple.h"
 #include "chatty-utils.h"
 #include "chatty-manager.h"
 #include "chatty-new-muc-dialog.h"
@@ -40,18 +39,6 @@ struct _ChattyNewMucDialog
 G_DEFINE_TYPE (ChattyNewMucDialog, chatty_new_muc_dialog, ADW_TYPE_WINDOW)
 
 
-#ifdef PURPLE_ENABLED
-static void
-join_new_chat_cb (GObject      *object,
-                  GAsyncResult *result,
-                  gpointer      user_data)
-{
-  g_autoptr(ChattyNewMucDialog) self = user_data;
-
-  g_assert (CHATTY_IS_NEW_MUC_DIALOG (self));
-}
-#endif
-
 static void
 muc_dialog_cancel_clicked_cb (ChattyNewMucDialog *self)
 {
@@ -63,19 +50,7 @@ muc_dialog_cancel_clicked_cb (ChattyNewMucDialog *self)
 static void
 button_join_chat_clicked_cb (ChattyNewMucDialog *self)
 {
-#ifdef PURPLE_ENABLED
-  ChattyChat *chat;
-
-  g_assert (CHATTY_IS_NEW_MUC_DIALOG(self));
-
-  chat = chatty_pp_account_join_chat (CHATTY_PP_ACCOUNT (self->selected_account),
-                                      gtk_editable_get_text (GTK_EDITABLE (self->entry_group_chat_id)),
-                                      gtk_editable_get_text (GTK_EDITABLE (self->entry_group_chat_room_alias)),
-                                      gtk_editable_get_text (GTK_EDITABLE (self->entry_group_chat_user_alias)),
-                                      gtk_editable_get_text (GTK_EDITABLE (self->entry_group_chat_pw)));
-  chatty_account_join_chat_async (CHATTY_ACCOUNT (self->selected_account), chat,
-                                  join_new_chat_cb, g_object_ref (self));
-#endif
+  g_assert (CHATTY_IS_NEW_MUC_DIALOG (self));
 
   gtk_window_destroy (GTK_WINDOW (self));
 }
@@ -113,55 +88,6 @@ account_list_row_activated_cb (ChattyNewMucDialog *self,
   gtk_check_button_set_active (GTK_CHECK_BUTTON (prefix_radio), TRUE);
 }
 
-#ifdef PURPLE_ENABLED
-static void
-chatty_new_muc_add_account_to_list (ChattyNewMucDialog *self,
-                                    ChattyPpAccount    *account)
-{
-  AdwActionRow *row;
-  GtkWidget    *prefix_radio_button;
-  ChattyProtocol protocol;
-
-  g_return_if_fail (CHATTY_IS_NEW_MUC_DIALOG(self));
-
-  row = ADW_ACTION_ROW (adw_action_row_new ());
-  gtk_list_box_row_set_activatable (GTK_LIST_BOX_ROW (row), TRUE);
-  g_object_set_data (G_OBJECT(row),
-                     "row-account",
-                     (gpointer) account);
-
-  protocol = chatty_item_get_protocols (CHATTY_ITEM (account));
-
-  // TODO list supported protocols here
-  if (protocol & ~(CHATTY_PROTOCOL_XMPP |
-                   CHATTY_PROTOCOL_MATRIX |
-                   CHATTY_PROTOCOL_TELEGRAM |
-                   CHATTY_PROTOCOL_DELTA |
-                   CHATTY_PROTOCOL_THREEPL))
-    return;
-
-  if (chatty_account_get_status (CHATTY_ACCOUNT (account)) <= CHATTY_DISCONNECTED) {
-    return;
-  }
-
-  prefix_radio_button = gtk_check_button_new ();
-  gtk_check_button_set_group (GTK_CHECK_BUTTON (prefix_radio_button),
-                              GTK_CHECK_BUTTON (self->dummy_prefix_radio));
-  gtk_widget_set_sensitive (prefix_radio_button, FALSE);
-
-  g_object_set_data (G_OBJECT(row),
-                     "row-prefix",
-                     (gpointer)prefix_radio_button);
-
-  adw_action_row_add_prefix (row, GTK_WIDGET(prefix_radio_button ));
-  adw_preferences_row_set_title (ADW_PREFERENCES_ROW (row), chatty_item_get_username (CHATTY_ITEM (account)));
-
-  gtk_list_box_append (GTK_LIST_BOX (self->accounts_list), GTK_WIDGET (row));
-
-  gtk_widget_set_visible (GTK_WIDGET(row), TRUE);
-}
-#endif
-
 
 static gboolean
 chatty_new_muc_populate_account_list (ChattyNewMucDialog *self)
@@ -170,18 +96,6 @@ chatty_new_muc_populate_account_list (ChattyNewMucDialog *self)
   AdwActionRow  *row;
 
   g_return_val_if_fail (CHATTY_IS_NEW_MUC_DIALOG(self), FALSE);
-
-#ifdef PURPLE_ENABLED
-  for (GList *l = purple_accounts_get_all (); l != NULL; l = l->next) {
-    ChattyPpAccount *account;
-    ret = TRUE;
-
-    account = chatty_pp_account_get_object (l->data);
-
-    if (account)
-      chatty_new_muc_add_account_to_list (self, account);
-  }
-#endif
 
   row = ADW_ACTION_ROW (gtk_list_box_get_row_at_index (GTK_LIST_BOX (self->accounts_list), 0));
 

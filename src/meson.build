@@ -84,12 +84,8 @@ ui_files = files(
 )
 
 if purple_dep.found()
-  libsrc += files([
-    'dialogs/chatty-pp-chat-info.c',
-  ])
   ui_files += files([
    'ui/chatty-pp-account-details.ui',
-   'ui/chatty-pp-chat-info.ui',
   ])
 endif
 

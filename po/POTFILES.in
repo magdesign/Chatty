@@ -50,8 +50,6 @@ src/dialogs/chatty-ma-chat-info.h
 src/dialogs/chatty-mm-chat-info.c
 src/dialogs/chatty-mm-chat-info.h
 src/dialogs/chatty-info-dialog.h
-src/dialogs/chatty-pp-chat-info.c
-src/dialogs/chatty-pp-chat-info.h
 src/dialogs/chatty-new-chat-dialog.c
 src/dialogs/chatty-new-chat-dialog.h
 src/dialogs/chatty-new-muc-dialog.c
@@ -83,7 +81,6 @@ src/ui/chatty-invite-page.ui
 src/ui/chatty-ma-chat-info.ui
 src/ui/chatty-main-view.ui
 src/ui/chatty-message-row.ui
-src/ui/chatty-pp-chat-info.ui
 src/ui/chatty-mm-chat-info.ui
 src/ui/chatty-fp-row.ui
 src/ui/chatty-list-row.ui
