@@ -656,6 +656,23 @@ chatty_manager_get_history (ChattyManager *self)
   return self->history;
 }
 
+/**
+ * chatty_manager_open_chat:
+ * @self: A #ChattyManager
+ * @chat: A #ChattyChat
+ *
+ * Ask the UI to show @chat to the user.
+ */
+void
+chatty_manager_open_chat (ChattyManager *self,
+                          ChattyChat    *chat)
+{
+  g_return_if_fail (CHATTY_IS_MANAGER (self));
+  g_return_if_fail (CHATTY_IS_CHAT (chat));
+
+  g_signal_emit (self, signals[OPEN_CHAT], 0, chat);
+}
+
 gpointer
 chatty_manager_matrix_client_new (ChattyManager *self)
 {

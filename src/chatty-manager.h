@@ -57,6 +57,8 @@ ChattyChat     *chatty_manager_find_chat_with_name    (ChattyManager      *self,
                                                        const char         *account_id,
                                                        const char         *chat_id);
 ChattyAccount  *chatty_manager_get_mm_account         (ChattyManager      *self);
+void            chatty_manager_open_chat              (ChattyManager      *self,
+                                                       ChattyChat         *chat);
 gboolean        chatty_manager_set_uri                (ChattyManager      *self,
                                                        const char         *uri,
                                                        const char         *name);
