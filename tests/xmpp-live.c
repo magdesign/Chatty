@@ -381,6 +381,35 @@ file_is_complete (gpointer user_data)
   return chatty_dino_message_get_file_state (user_data) == CHATTY_DINO_FILE_STATE_COMPLETE;
 }
 
+typedef struct {
+  ChattyDinoAccount *account;
+  const char        *jid;
+  const char        *name;
+  gboolean           present;
+} ContactWait;
+
+/* Whether @jid is (or isn't) in the contact list, with the name asked for */
+static gboolean
+contact_is_as_expected (gpointer user_data)
+{
+  ContactWait *wait = user_data;
+  GListModel *contacts;
+  guint n_items;
+
+  contacts = G_LIST_MODEL (chatty_dino_account_get_contacts (wait->account));
+  n_items = g_list_model_get_n_items (contacts);
+
+  for (guint i = 0; i < n_items; i++) {
+    g_autoptr(ChattyDinoContact) contact = g_list_model_get_item (contacts, i);
+
+    if (g_strcmp0 (chatty_dino_contact_get_jid (contact), wait->jid) == 0)
+      return wait->present &&
+        g_strcmp0 (chatty_dino_contact_get_name (contact), wait->name) == 0;
+  }
+
+  return !wait->present;
+}
+
 static void
 contact_request_cb (ChattyDinoAccount  *account,
                     const char         *jid,
@@ -496,7 +525,14 @@ test_xmpp_live_chat (void)
   g_assert_no_error (error);
   chatty_dino_account_remove_contact (bob, user_a, &error);
   g_assert_no_error (error);
-  wait_seconds (1);
+  {
+    ContactWait gone = { alice, user_b, NULL, FALSE };
+
+    wait_until (contact_is_as_expected, &gone, "contact of Alice removed");
+    gone.account = bob;
+    gone.jid = user_a;
+    wait_until (contact_is_as_expected, &gone, "contact of Bob removed");
+  }
 
   alice_chat = chatty_dino_account_start_chat (alice, "not a jid@@", &error);
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
@@ -711,6 +747,18 @@ test_xmpp_live_chat (void)
 
     chatty_dino_account_answer_contact_request (alice, user_b, TRUE, &error);
     g_assert_no_error (error);
+
+    /* Both have the other one in their contact list now, Bob with the
+     * name he gave */
+    {
+      ContactWait added = { bob, user_a, "Alice", TRUE };
+
+      wait_until (contact_is_as_expected, &added, "Alice in Bob's contacts");
+      added.account = alice;
+      added.jid = user_b;
+      added.name = NULL;
+      wait_until (contact_is_as_expected, &added, "Bob in Alice's contacts");
+    }
 
     /* It's answered, so there's nothing to answer anymore */
     chatty_dino_account_answer_contact_request (alice, user_b, TRUE, &error);

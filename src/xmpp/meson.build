@@ -24,6 +24,7 @@ libchatty_dino = static_library(
     'chatty-dino-account.vala',
     'chatty-dino-application.vala',
     'chatty-dino-client.vala',
+    'chatty-dino-contact.vala',
     'chatty-dino-conversation.vala',
     'chatty-dino-message.vala',
     'chatty-dino-notifier.vala',

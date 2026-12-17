@@ -70,6 +70,7 @@ public class Client : Object {
         stream_interactor.account_added.connect((dino_account) => {
             Account? account = find_account(dino_account);
             if (account != null) account.reload_conversations();
+            if (account != null) account.reload_contacts();
 
             /* libdino marks messages that bounce as failed but drops the
              * reason. The modules are new on every connect. */
@@ -110,8 +111,16 @@ public class Client : Object {
 
         /* The name of a conversation is the one of the contact or the group chat */
         var roster_manager = stream_interactor.get_module(Dino.RosterManager.IDENTITY);
-        roster_manager.updated_roster_item.connect((dino_account, jid, item) => on_name_changed(dino_account, jid));
-        roster_manager.removed_roster_item.connect((dino_account, jid, item) => on_name_changed(dino_account, jid));
+        roster_manager.updated_roster_item.connect((dino_account, jid, item) => {
+            Account? account = find_account(dino_account);
+            if (account != null) account.on_roster_item_updated(item);
+            on_name_changed(dino_account, jid);
+        });
+        roster_manager.removed_roster_item.connect((dino_account, jid, item) => {
+            Account? account = find_account(dino_account);
+            if (account != null) account.on_roster_item_removed(jid);
+            on_name_changed(dino_account, jid);
+        });
         stream_interactor.get_module(Dino.MucManager.IDENTITY).room_info_updated.connect(on_name_changed);
 
         stream_interactor.get_module(Dino.PresenceManager.IDENTITY).received_subscription_request.connect((jid, dino_account) => {

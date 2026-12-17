@@ -52,6 +52,11 @@ public class Account : Object {
 
     /** The open conversations, items are #ChattyDinoConversation */
     public GLib.ListStore conversations { get; private set; default = new GLib.ListStore(typeof(Conversation)); }
+    /**
+     * The contact list of the account, as it's stored on the server.
+     * The items are Contact.
+     */
+    public GLib.ListStore contacts { get; private set; default = new GLib.ListStore(typeof(Contact)); }
 
     /**
      * Emitted when @jid asks to see when the user is online, which is
@@ -385,6 +390,71 @@ public class Account : Object {
                 conversations.remove(i);
                 return;
             }
+        }
+    }
+
+    private int find_contact(string jid) {
+        for (uint i = 0; i < contacts.get_n_items(); i++) {
+            if (((Contact) contacts.get_item(i)).jid == jid) return (int) i;
+        }
+        return -1;
+    }
+
+    /* A contact was added on the server or changed there, from here or elsewhere */
+    internal void on_roster_item_updated(Xmpp.Roster.Item item) {
+        if (item.jid == null) return;
+
+        string jid = item.jid.bare_jid.to_string();
+        string? name = (item.name != null && item.name.strip().length > 0) ? item.name.strip() : null;
+        int position = find_contact(jid);
+
+        if (position < 0) {
+            contacts.append(new Contact(jid, name));
+        } else {
+            var contact = (Contact) contacts.get_item(position);
+            if (contact.name != name) contact.name = name;
+        }
+
+        /* A server without roster versioning sends the whole list on every
+         * login and doesn't tell what was removed meanwhile */
+        if (prune_contacts_id == 0) {
+            prune_contacts_id = Idle.add(() => {
+                prune_contacts_id = 0;
+                prune_contacts();
+                return Source.REMOVE;
+            });
+        }
+    }
+
+    private uint prune_contacts_id = 0;
+
+    private void prune_contacts() {
+        if (client == null) return;
+
+        var roster_manager = client.stream_interactor.get_module(Dino.RosterManager.IDENTITY);
+
+        for (uint i = contacts.get_n_items(); i > 0; i--) {
+            var contact = (Contact) contacts.get_item(i - 1);
+            try {
+                if (roster_manager.get_roster_item(dino, Xmpp.Jid.from_string(contact.jid)) == null) contacts.remove(i - 1);
+            } catch (Xmpp.InvalidJidError e) {
+                contacts.remove(i - 1);
+            }
+        }
+    }
+
+    internal void on_roster_item_removed(Xmpp.Jid jid) {
+        int position = find_contact(jid.bare_jid.to_string());
+        if (position >= 0) contacts.remove(position);
+    }
+
+    /* libdino has the contact list of the last session in its database */
+    internal void reload_contacts() {
+        contacts.remove_all();
+
+        var roster_manager = client.stream_interactor.get_module(Dino.RosterManager.IDENTITY);
+        foreach (Xmpp.Roster.Item item in roster_manager.get_roster(dino)) {
+            on_roster_item_updated(item);
         }
     }
 
