@@ -14,6 +14,7 @@
 #include <glib/gi18n.h>
 
 #include "chatty-manager.h"
+#include "chatty-utils.h"
 #include "chatty-xmpp-chat.h"
 #include "chatty-xmpp-account.h"
 #include "chatty-log.h"
@@ -43,6 +44,22 @@ struct _ChattyXmppAccount
 
 G_DEFINE_TYPE (ChattyXmppAccount, chatty_xmpp_account, CHATTY_TYPE_ACCOUNT)
 
+/* The chat lists built on ours are sorted by the time of the last message,
+ * tell them to have a look at the chat again */
+static void
+xmpp_account_chat_time_changed_cb (ChattyXmppAccount *self,
+                                   GParamSpec        *pspec,
+                                   ChattyChat        *chat)
+{
+  guint position;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+  g_assert (CHATTY_IS_CHAT (chat));
+
+  if (chatty_utils_get_item_position (G_LIST_MODEL (self->chat_list), chat, &position))
+    g_list_model_items_changed (G_LIST_MODEL (self->chat_list), position, 1, 1);
+}
+
 static void
 xmpp_account_conversations_changed_cb (ChattyXmppAccount *self,
                                        guint              position,
@@ -57,12 +74,17 @@ xmpp_account_conversations_changed_cb (ChattyXmppAccount *self,
 
   for (guint i = position; i < position + added; i++) {
     g_autoptr(ChattyDinoConversation) conversation = NULL;
+    ChattyXmppChat *chat;
 
     if (!items)
       items = g_ptr_array_new_with_free_func (g_object_unref);
 
     conversation = g_list_model_get_item (model, i);
-    g_ptr_array_add (items, chatty_xmpp_chat_new (CHATTY_ACCOUNT (self), conversation));
+    chat = chatty_xmpp_chat_new (CHATTY_ACCOUNT (self), conversation);
+    g_signal_connect_object (chat, "notify::last-message-time",
+                             G_CALLBACK (xmpp_account_chat_time_changed_cb),
+                             self, G_CONNECT_SWAPPED);
+    g_ptr_array_add (items, chat);
   }
 
   g_list_store_splice (self->chat_list, position, removed,

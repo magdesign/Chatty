@@ -46,6 +46,7 @@ struct _ChattyXmppChat
   GHashTable             *buddies;
 
   ChattyItemState         visibility_state;
+  time_t                  last_message_time;
 };
 
 G_DEFINE_TYPE (ChattyXmppChat, chatty_xmpp_chat, CHATTY_TYPE_CHAT)
@@ -151,6 +152,7 @@ xmpp_chat_messages_changed_cb (ChattyXmppChat *self,
                                GListModel     *model)
 {
   g_autoptr(GPtrArray) items = NULL;
+  time_t last_message_time;
 
   g_assert (CHATTY_IS_XMPP_CHAT (self));
   g_assert (G_IS_LIST_MODEL (model));
@@ -169,7 +171,13 @@ xmpp_chat_messages_changed_cb (ChattyXmppChat *self,
                        items ? items->pdata : NULL, added);
 
   g_signal_emit_by_name (self, "changed", 0);
-  g_object_notify (G_OBJECT (self), "last-message-time");
+
+  /* Loading older messages doesn't change where the chat is sorted */
+  last_message_time = chatty_chat_get_last_msg_time (CHATTY_CHAT (self));
+  if (last_message_time != self->last_message_time) {
+    self->last_message_time = last_message_time;
+    g_object_notify (G_OBJECT (self), "last-message-time");
+  }
 }
 
 static void
