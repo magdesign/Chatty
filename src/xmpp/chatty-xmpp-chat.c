@@ -41,6 +41,7 @@ struct _ChattyXmppChat
   /* The address of the contact or the group chat */
   char                   *chat_id;
   char                   *name;
+  char                   *topic;
 
   GListStore             *message_list;
   GListStore             *buddy_list;
@@ -394,6 +395,50 @@ xmpp_chat_name_changed_cb (ChattyXmppChat *self)
 
   g_object_notify (G_OBJECT (self), "name");
   g_signal_emit_by_name (self, "changed", 0);
+}
+
+static void
+xmpp_chat_topic_changed_cb (ChattyXmppChat *self)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  g_clear_pointer (&self->topic, g_free);
+  self->topic = chatty_dino_conversation_get_topic (self->conversation);
+
+  g_signal_emit_by_name (self, "changed", 0);
+}
+
+/* Who is in the group chat right now */
+static void
+xmpp_chat_members_changed_cb (ChattyXmppChat *self,
+                              guint           position,
+                              guint           removed,
+                              guint           added,
+                              GListModel     *model)
+{
+  g_autoptr(GPtrArray) items = NULL;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+  g_assert (G_IS_LIST_MODEL (model));
+
+  for (guint i = position; i < position + added; i++) {
+    g_autoptr(ChattyDinoMember) member = NULL;
+    ChattyXmppBuddy *buddy;
+
+    if (!items)
+      items = g_ptr_array_new_with_free_func (g_object_unref);
+
+    member = g_list_model_get_item (model, i);
+    buddy = chatty_xmpp_buddy_new (chatty_dino_member_get_jid (member),
+                                   chatty_dino_member_get_name (member));
+    if (self->account)
+      chatty_xmpp_buddy_set_dino_account (buddy,
+                                          chatty_xmpp_account_get_dino_account (CHATTY_XMPP_ACCOUNT (self->account)));
+    g_ptr_array_add (items, buddy);
+  }
+
+  g_list_store_splice (self->buddy_list, position, removed,
+                       items ? items->pdata : NULL, added);
 }
 
 static void
@@ -877,6 +922,69 @@ chatty_xmpp_chat_set_state (ChattyItem      *item,
   self->visibility_state = state;
 }
 
+static const char *
+chatty_xmpp_chat_get_topic (ChattyChat *chat)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  return self->topic ? self->topic : "";
+}
+
+static void
+chatty_xmpp_chat_set_topic (ChattyChat *chat,
+                            const char *topic)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+  g_autoptr(GError) error = NULL;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  /* The topic we show changes if the group chat agrees */
+  chatty_dino_conversation_change_topic (self->conversation, topic ? topic : "", &error);
+
+  if (error)
+    g_warning ("Failed to set topic: %s", error->message);
+}
+
+static void
+chatty_xmpp_chat_invite_async (ChattyChat          *chat,
+                               const char          *username,
+                               const char          *invite_msg,
+                               GCancellable        *cancellable,
+                               GAsyncReadyCallback  callback,
+                               gpointer             user_data)
+{
+  ChattyXmppChat *self = (ChattyXmppChat *)chat;
+  g_autoptr(GTask) task = NULL;
+  GError *error = NULL;
+
+  g_assert (CHATTY_IS_XMPP_CHAT (self));
+
+  task = g_task_new (self, cancellable, callback, user_data);
+  g_task_set_source_tag (task, chatty_xmpp_chat_invite_async);
+
+  /* The group chat passes the invitation on, without a text */
+  chatty_dino_conversation_invite (self->conversation, username, &error);
+
+  if (error)
+    g_task_return_error (task, error);
+  else
+    g_task_return_boolean (task, TRUE);
+}
+
+static gboolean
+chatty_xmpp_chat_invite_finish (ChattyChat    *chat,
+                                GAsyncResult  *result,
+                                GError       **error)
+{
+  g_assert (CHATTY_IS_XMPP_CHAT (chat));
+  g_assert (G_IS_TASK (result));
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
 static void
 xmpp_chat_avatar_changed_cb (ChattyXmppChat *self)
 {
@@ -923,6 +1031,7 @@ chatty_xmpp_chat_finalize (GObject *object)
   g_clear_weak_pointer (&self->account);
   g_clear_pointer (&self->chat_id, g_free);
   g_clear_pointer (&self->name, g_free);
+  g_clear_pointer (&self->topic, g_free);
 
   G_OBJECT_CLASS (chatty_xmpp_chat_parent_class)->finalize (object);
 }
@@ -948,6 +1057,10 @@ chatty_xmpp_chat_class_init (ChattyXmppChatClass *klass)
   chat_class->get_account = chatty_xmpp_chat_get_account;
   chat_class->get_messages = chatty_xmpp_chat_get_messages;
   chat_class->get_users = chatty_xmpp_chat_get_users;
+  chat_class->get_topic = chatty_xmpp_chat_get_topic;
+  chat_class->set_topic = chatty_xmpp_chat_set_topic;
+  chat_class->invite_async = chatty_xmpp_chat_invite_async;
+  chat_class->invite_finish = chatty_xmpp_chat_invite_finish;
   chat_class->get_last_message = chatty_xmpp_chat_get_last_message;
   chat_class->has_file_upload = chatty_xmpp_chat_has_file_upload;
   chat_class->get_files_async = chatty_xmpp_chat_get_files_async;
@@ -989,7 +1102,7 @@ chatty_xmpp_chat_new (ChattyAccount          *account,
                       ChattyDinoConversation *conversation)
 {
   ChattyXmppChat *self;
-  GListModel *messages;
+  GListModel *messages, *members;
 
   g_return_val_if_fail (CHATTY_IS_ACCOUNT (account), NULL);
   g_return_val_if_fail (CHATTY_DINO_IS_CONVERSATION (conversation), NULL);
@@ -1021,6 +1134,17 @@ chatty_xmpp_chat_new (ChattyAccount          *account,
   g_signal_connect_object (conversation, "notify::name",
                            G_CALLBACK (xmpp_chat_name_changed_cb),
                            self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (conversation, "notify::topic",
+                           G_CALLBACK (xmpp_chat_topic_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  self->topic = chatty_dino_conversation_get_topic (conversation);
+
+  members = G_LIST_MODEL (chatty_dino_conversation_get_members (conversation));
+  g_signal_connect_object (members, "items-changed",
+                           G_CALLBACK (xmpp_chat_members_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  xmpp_chat_members_changed_cb (self, 0, 0, g_list_model_get_n_items (members), members);
+
   g_signal_connect_object (conversation, "message-notification",
                            G_CALLBACK (xmpp_chat_message_notification_cb),
                            self, G_CONNECT_SWAPPED);
