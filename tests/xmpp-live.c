@@ -304,6 +304,12 @@ message_has_state (gpointer user_data)
   return chatty_dino_message_get_state (wait->message) == wait->state;
 }
 
+static gboolean
+message_is_deleted (gpointer user_data)
+{
+  return chatty_dino_message_get_deleted (user_data);
+}
+
 typedef struct {
   ChattyDinoMessage *message;
   const char        *body;
@@ -759,6 +765,45 @@ test_xmpp_live_chat (void)
     g_assert_cmpstr (chatty_dino_message_get_body (sent), ==, edited_again);
   }
 
+  /* Alice can delete what she sent, for Bob as well.  Nobody can delete
+   * what others sent. */
+  {
+    g_autoptr(ChattyDinoMessage) alice_copy = NULL;
+    g_autoptr(ChattyDinoMessage) bob_copy = NULL;
+    g_autofree char *text = g_strdup_printf ("Soon gone (%s)", run_id);
+
+    send_text (alice_chat, text);
+    alice_copy = wait_for_message (alice, user_b, text);
+    bob_copy = wait_for_message (bob, user_a, text);
+    state_wait.message = alice_copy;
+    state_wait.state = CHATTY_DINO_MESSAGE_STATE_DELIVERED;
+    wait_until (message_has_state, &state_wait, "delivery of the message to delete");
+
+    g_assert_true (chatty_dino_message_get_can_delete (alice_copy));
+    g_assert_false (chatty_dino_message_get_can_delete (bob_copy));
+    g_assert_false (chatty_dino_message_get_deleted (alice_copy));
+
+    chatty_dino_conversation_delete_message (bob_chat, bob_copy, &error);
+    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+    g_clear_error (&error);
+    g_assert_false (chatty_dino_message_get_deleted (bob_copy));
+
+    chatty_dino_conversation_delete_message (alice_chat, alice_copy, &error);
+    g_assert_no_error (error);
+    g_assert_true (chatty_dino_message_get_deleted (alice_copy));
+    g_assert_cmpstr (chatty_dino_message_get_body (alice_copy), ==, "");
+    g_assert_false (chatty_dino_message_get_can_delete (alice_copy));
+    g_assert_false (chatty_dino_message_get_can_edit (alice_copy));
+
+    wait_until (message_is_deleted, bob_copy, "deleted message");
+    g_assert_cmpstr (chatty_dino_message_get_body (bob_copy), ==, "");
+
+    /* Not twice */
+    chatty_dino_conversation_delete_message (alice_chat, alice_copy, &error);
+    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+    g_clear_error (&error);
+  }
+
   /* Files are encrypted like text.  Bob has to ask for the download as
    * Alice isn't one of his contacts. */
   {
@@ -812,6 +857,19 @@ test_xmpp_live_chat (void)
   g_clear_object (&received);
   received = wait_for_message (bob, user_a, plain_text);
   g_assert_false (chatty_dino_message_get_encrypted (received));
+
+  /* Messages that weren't encrypted can be deleted as well */
+  {
+    g_autoptr(ChattyDinoMessage) plain = NULL;
+
+    plain = wait_for_message (alice, user_b, plain_text);
+    state_wait.message = plain;
+    state_wait.state = CHATTY_DINO_MESSAGE_STATE_DELIVERED;
+    wait_until (message_has_state, &state_wait, "delivery of the plain message");
+    chatty_dino_conversation_delete_message (alice_chat, plain, &error);
+    g_assert_no_error (error);
+    wait_until (message_is_deleted, received, "deleted plain message");
+  }
 
   /* The messages are ordered by time */
   {

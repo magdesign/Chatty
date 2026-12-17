@@ -278,6 +278,34 @@ public class Conversation : Object {
         messages.insert(position, message);
     }
 
+    /* A message was deleted, by whoever may do so */
+    internal void on_item_deleted(Dino.ContentItem item) {
+        for (uint i = messages.get_n_items(); i > 0; i--) {
+            var message = (Message) messages.get_item(i - 1);
+            if (message.item.id == item.id && !message.is_file) {
+                message.mark_deleted();
+                break;
+            }
+        }
+        update_editable();
+    }
+
+    /**
+     * Delete @message for everybody in the conversation. It has to be one
+     * with can_delete set. Other clients are asked to remove it, which
+     * those that know how to do, the others keep showing it.
+     */
+    public void delete_message(Message message) throws Error {
+        if (account == null || account.state != AccountState.CONNECTED) {
+            throw new IOError.NOT_CONNECTED(_("The account isn't connected"));
+        }
+        if (!message.can_delete) {
+            throw new IOError.NOT_SUPPORTED(_("This message can't be deleted"));
+        }
+
+        client.stream_interactor.get_module(Dino.MessageDeletion.IDENTITY).delete_globally(dino, message.item);
+    }
+
     private weak Message? editable;
 
     /*
@@ -292,7 +320,7 @@ public class Conversation : Object {
             var message = (Message) messages.get_item(i - 1);
             if (!message.outgoing) continue;
 
-            if (!message.is_file && message.dino_message != null && message.state != MessageState.FAILED &&
+            if (!message.is_file && !message.deleted && message.dino_message != null && message.state != MessageState.FAILED &&
                 client.stream_interactor.get_module(Dino.MessageCorrection.IDENTITY).is_own_correction_allowed(dino, message.dino_message)) {
                 candidate = message;
             }

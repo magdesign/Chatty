@@ -33,6 +33,7 @@ public class Message : Object {
     internal Dino.ContentItem item;
     private weak Client? client;
     private Dino.Entities.FileTransfer? file_transfer;
+    private Dino.StreamInteractor? stream_interactor;
 
     /** Unique within the conversation */
     public string uid { owned get { return item.id.to_string(); } }
@@ -47,6 +48,24 @@ public class Message : Object {
      * or why a file couldn't be uploaded. Only set if state is FAILED.
      */
     public string? error_text { get; private set; }
+    /** Whether the message was deleted: by its sender, or by a moderator of the group chat */
+    public bool deleted { get; private set; }
+    /**
+     * Whether the user can delete the message for everybody with
+     * Conversation.delete_message(): the messages the user sent to a
+     * contact, and any message of a group chat the user moderates.
+     */
+    public bool can_delete {
+        get {
+            var message_item = item as Dino.MessageItem;
+            if (deleted || message_item == null || stream_interactor == null) return false;
+            if (outgoing && (state == MessageState.SENDING || state == MessageState.FAILED)) return false;
+
+            var deletion = stream_interactor.get_module(Dino.MessageDeletion.IDENTITY);
+            return deletion.is_deletable(message_item.conversation, message_item) &&
+                    deletion.can_delete_for_everyone(message_item.conversation, message_item);
+        }
+    }
     /** Whether the sender changed the text after sending */
     public bool edited { get; private set; }
     /**
@@ -90,9 +109,12 @@ public class Message : Object {
 
     internal Message.from_message_item(Dino.StreamInteractor stream_interactor, Dino.MessageItem message_item) {
         this.item = message_item;
+        this.stream_interactor = stream_interactor;
 
         string? text = Dino.message_body_without_reply_fallback(message_item.message);
         this.body = text ?? "";
+        /* libdino keeps deleted messages, without their text */
+        this.deleted = message_item.message.body == "";
         this.outgoing = message_item.message.direction == Dino.Entities.Message.DIRECTION_SENT;
         this.sender_name = Dino.get_participant_display_name(stream_interactor, message_item.conversation, message_item.jid);
 
@@ -114,6 +136,16 @@ public class Message : Object {
 
         update_state();
         new_item.notify["mark"].connect(update_state);
+    }
+
+    /* libdino removed the text already */
+    internal void mark_deleted() {
+        if (deleted) return;
+
+        body = "";
+        can_edit = false;
+        deleted = true;
+        notify_property("can-delete");
     }
 
     internal Dino.Entities.Message? dino_message {
@@ -220,7 +252,10 @@ public class Message : Object {
             }
         }
 
-        if (new_state != state) state = new_state;
+        if (new_state != state) {
+            state = new_state;
+            notify_property("can-delete");
+        }
     }
 }
 

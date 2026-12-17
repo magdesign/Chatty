@@ -104,6 +104,13 @@ public class Client : Object {
             Conversation? conversation = find_conversation(message_item.conversation);
             if (conversation != null) conversation.on_correction(message_item);
         });
+        stream_interactor.get_module(Dino.MessageDeletion.IDENTITY).item_deleted.connect((item) => {
+            var message_item = item as Dino.MessageItem;
+            if (message_item == null) return;
+
+            Conversation? conversation = find_conversation(message_item.conversation);
+            if (conversation != null) conversation.on_item_deleted(message_item);
+        });
         stream_interactor.get_module(Dino.CounterpartInteractionManager.IDENTITY).received_state.connect((dino_conversation, state) => {
             Conversation? conversation = find_conversation(dino_conversation);
             if (conversation != null) conversation.on_chat_state(state);
