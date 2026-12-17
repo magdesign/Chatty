@@ -430,6 +430,47 @@ contact_is_as_expected (gpointer user_data)
   return !wait->present;
 }
 
+typedef struct {
+  ChattyDinoAccount *account;
+  const char        *jid;
+  GBytes            *image;
+  gboolean           changed;
+} AvatarWait;
+
+static void
+avatar_changed_cb (ChattyDinoAccount *account,
+                   const char        *jid,
+                   AvatarWait        *wait)
+{
+  if (account == wait->account && g_strcmp0 (jid, wait->jid) == 0)
+    wait->changed = TRUE;
+}
+
+/* Whether the picture @account has for @jid is @image */
+static gboolean
+has_avatar (gpointer user_data)
+{
+  AvatarWait *wait = user_data;
+  g_autofree char *path = NULL;
+  g_autofree char *content = NULL;
+  gsize length;
+
+  /* Like the application, look again only when told about a change */
+  if (!wait->changed)
+    return FALSE;
+
+  wait->changed = FALSE;
+
+  /* Asks for the download if there's none yet */
+  path = chatty_dino_account_get_avatar_path (wait->account, wait->jid);
+
+  if (!path || !g_file_get_contents (path, &content, &length, NULL))
+    return FALSE;
+
+  return length == g_bytes_get_size (wait->image) &&
+    memcmp (content, g_bytes_get_data (wait->image, NULL), length) == 0;
+}
+
 static void
 contact_request_cb (ChattyDinoAccount  *account,
                     const char         *jid,
@@ -787,6 +828,47 @@ test_xmpp_live_chat (void)
     chatty_dino_account_answer_contact_request (alice, user_b, TRUE, &error);
     g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
     g_clear_error (&error);
+  }
+
+  /* Alice gets the picture of her contact Bob, a new one on every run */
+  {
+    g_autoptr(GAsyncResult) result = NULL;
+    g_autoptr(GdkPixbuf) pixbuf = NULL;
+    g_autoptr(GBytes) image = NULL;
+    AvatarWait avatar_wait;
+    gulong alice_id, bob_id;
+    char *buffer;
+    gsize size;
+
+    /* The server tells contacts about new pictures, and Bob still has to
+     * get and answer the request Alice sent when she accepted his */
+    wait_seconds (2);
+
+    pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 16, 16);
+    gdk_pixbuf_fill (pixbuf, (g_random_int () << 8) | 0xff);
+    gdk_pixbuf_save_to_buffer (pixbuf, &buffer, &size, "png", &error, NULL);
+    g_assert_no_error (error);
+    image = g_bytes_new_take (buffer, size);
+
+    chatty_dino_account_publish_avatar (bob, image, 16, 16, async_result_cb, &result);
+    wait_until (has_result, &result, "publishing picture");
+    chatty_dino_account_publish_avatar_finish (bob, result, &error);
+    g_assert_no_error (error);
+
+    avatar_wait.account = alice;
+    avatar_wait.jid = user_b;
+    avatar_wait.image = image;
+    avatar_wait.changed = TRUE;
+    alice_id = g_signal_connect (alice, "avatar-changed", G_CALLBACK (avatar_changed_cb), &avatar_wait);
+    bob_id = g_signal_connect (bob, "avatar-changed", G_CALLBACK (avatar_changed_cb), &avatar_wait);
+    wait_until (has_avatar, &avatar_wait, "picture of Bob");
+
+    /* Bob sees his own as well */
+    avatar_wait.account = bob;
+    avatar_wait.changed = TRUE;
+    wait_until (has_avatar, &avatar_wait, "Bob's own picture");
+    g_signal_handler_disconnect (alice, alice_id);
+    g_signal_handler_disconnect (bob, bob_id);
   }
 
   /* Bob added Alice himself, so he never got asked about her request */

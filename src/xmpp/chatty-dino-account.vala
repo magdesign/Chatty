@@ -66,6 +66,13 @@ public class Account : Object {
      */
     public signal void contact_request(string jid);
 
+    /**
+     * Emitted when the picture of @jid changed or got available.
+     * @jid is the address of a contact, of a group chat, of somebody in
+     * a group chat (room@server/name) or of the account itself.
+     */
+    public signal void avatar_changed(string jid);
+
     internal Account(Client client, Dino.Entities.Account dino) {
         this.client = client;
         this.dino = dino;
@@ -257,6 +264,40 @@ public class Account : Object {
         string? handle = (name != null && name.strip().length > 0) ? name.strip() : null;
         client.stream_interactor.get_module(Dino.RosterManager.IDENTITY).add_jid(dino, parsed, handle);
         client.stream_interactor.get_module(Dino.PresenceManager.IDENTITY).request_subscription(dino, parsed);
+    }
+
+    /**
+     * The file with the picture of @jid, or null if @jid has none or if
+     * it isn't downloaded yet. In the latter case it's fetched and
+     * avatar_changed tells when it's there. The pictures come from the
+     * XMPP servers, as the users published them.
+     */
+    public string? get_avatar_path(string jid) {
+        Xmpp.Jid parsed;
+
+        try {
+            parsed = Xmpp.Jid.from_string(jid);
+        } catch (Xmpp.InvalidJidError e) {
+            return null;
+        }
+
+        File? file = client.stream_interactor.get_module(Dino.AvatarManager.IDENTITY).get_avatar_file(dino, parsed);
+        return file != null ? file.get_path() : null;
+    }
+
+    /**
+     * Publish @png, a PNG image of @width x @height pixels, as picture of
+     * the account. Contacts get to see it. Needs the account to be connected.
+     */
+    public async void publish_avatar(Bytes png, int width, int height) throws Error {
+        if (png.get_size() == 0 || width <= 0 || height <= 0) {
+            throw new IOError.INVALID_ARGUMENT("Not an image");
+        }
+        if (state != AccountState.CONNECTED) {
+            throw new IOError.NOT_CONNECTED("The account %s isn't connected", this.jid);
+        }
+
+        yield client.stream_interactor.get_module(Dino.AvatarManager.IDENTITY).publish_png_bytes(dino, png.get_data(), width, height);
     }
 
     /**

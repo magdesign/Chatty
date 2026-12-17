@@ -136,6 +136,10 @@ public class Client : Object {
             if (account != null) account.contact_request(jid.bare_jid.to_string());
         });
 
+        var avatar_manager = stream_interactor.get_module(Dino.AvatarManager.IDENTITY);
+        avatar_manager.received_avatar.connect(on_avatar_changed);
+        avatar_manager.fetched_avatar.connect(on_avatar_changed);
+
         notifier = new Notifier(this);
         stream_interactor.get_module(Dino.NotificationEvents.IDENTITY).register_notification_provider.begin(notifier);
 
@@ -228,6 +232,11 @@ public class Client : Object {
             if (conversation != null) conversation.on_delivery_error(dino_message, text);
             return;
         }
+    }
+
+    private void on_avatar_changed(Xmpp.Jid jid, Dino.Entities.Account dino_account) {
+        Account? account = find_account(dino_account);
+        if (account != null) account.avatar_changed(jid.to_string());
     }
 
     private void on_name_changed(Dino.Entities.Account dino_account, Xmpp.Jid jid) {
