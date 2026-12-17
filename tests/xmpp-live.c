@@ -302,6 +302,32 @@ message_has_state (gpointer user_data)
 }
 
 typedef struct {
+  ChattyDinoMessage *message;
+  const char        *body;
+} BodyWait;
+
+static gboolean
+message_has_body (gpointer user_data)
+{
+  BodyWait *wait = user_data;
+
+  return g_strcmp0 (chatty_dino_message_get_body (wait->message), wait->body) == 0;
+}
+
+static void
+edit_text (ChattyDinoConversation  *conversation,
+           ChattyDinoMessage       *message,
+           const char              *text,
+           GError                 **error)
+{
+  g_autoptr(GAsyncResult) result = NULL;
+
+  chatty_dino_conversation_edit_text (conversation, message, text, async_result_cb, &result);
+  wait_until (has_result, &result, "editing message");
+  chatty_dino_conversation_edit_text_finish (conversation, result, error);
+}
+
+typedef struct {
   ChattyDinoAccount *account;
   const char        *jid;
   const char        *file_name;
@@ -523,6 +549,55 @@ test_xmpp_live_chat (void)
   reply = wait_for_message (alice, user_b, hello_alice);
   g_assert_true (chatty_dino_message_get_encrypted (reply));
   g_assert_false (chatty_dino_message_get_outgoing (reply));
+
+  /* Alice can edit the last message she sent, Bob sees the new text in
+   * place of the old one */
+  {
+    g_autofree char *edited = g_strdup_printf ("Hello Bob, edited (%s)", run_id);
+    g_autofree char *edited_again = g_strdup_printf ("Hello Bob, edited twice (%s)", run_id);
+    BodyWait body_wait;
+    guint n_alice, n_bob;
+
+    g_assert_true (chatty_dino_message_get_can_edit (sent));
+    g_assert_false (chatty_dino_message_get_edited (sent));
+    g_assert_false (chatty_dino_message_get_can_edit (reply));
+    g_assert_false (chatty_dino_message_get_can_edit (received));
+
+    n_alice = g_list_model_get_n_items (G_LIST_MODEL (chatty_dino_conversation_get_messages (alice_chat)));
+    n_bob = g_list_model_get_n_items (G_LIST_MODEL (chatty_dino_conversation_get_messages (bob_chat)));
+
+    edit_text (alice_chat, sent, edited, &error);
+    g_assert_no_error (error);
+    g_assert_cmpstr (chatty_dino_message_get_body (sent), ==, edited);
+    g_assert_true (chatty_dino_message_get_edited (sent));
+    g_assert_true (chatty_dino_message_get_encrypted (sent));
+
+    body_wait.message = received;
+    body_wait.body = edited;
+    wait_until (message_has_body, &body_wait, "edited message");
+    g_assert_true (chatty_dino_message_get_edited (received));
+    g_assert_true (chatty_dino_message_get_encrypted (received));
+
+    /* and once more */
+    g_assert_true (chatty_dino_message_get_can_edit (sent));
+    edit_text (alice_chat, sent, edited_again, &error);
+    g_assert_no_error (error);
+    body_wait.body = edited_again;
+    wait_until (message_has_body, &body_wait, "message edited again");
+
+    /* An edit is no new message */
+    g_assert_cmpuint (g_list_model_get_n_items (G_LIST_MODEL (chatty_dino_conversation_get_messages (alice_chat))), ==, n_alice);
+    g_assert_cmpuint (g_list_model_get_n_items (G_LIST_MODEL (chatty_dino_conversation_get_messages (bob_chat))), ==, n_bob);
+
+    /* Nobody can edit what others sent, and a message can't become empty */
+    edit_text (alice_chat, reply, "Not mine", &error);
+    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED);
+    g_clear_error (&error);
+    edit_text (alice_chat, sent, "  ", &error);
+    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+    g_clear_error (&error);
+    g_assert_cmpstr (chatty_dino_message_get_body (sent), ==, edited_again);
+  }
 
   /* Files are encrypted like text.  Bob has to ask for the download as
    * Alice isn't one of his contacts. */

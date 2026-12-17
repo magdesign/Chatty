@@ -47,6 +47,13 @@ public class Message : Object {
      * or why a file couldn't be uploaded. Only set if state is FAILED.
      */
     public string? error_text { get; private set; }
+    /** Whether the sender changed the text after sending */
+    public bool edited { get; private set; }
+    /**
+     * Whether the user can change the text with Conversation.edit_text().
+     * Like in Dino that's the last message sent from this device.
+     */
+    public bool can_edit { get; internal set; }
     /** The address of the sender, in group chats the one of the occupant */
     public string sender { owned get { return item.jid.to_string(); } }
     /** What to show as name of the sender */
@@ -89,8 +96,31 @@ public class Message : Object {
         this.outgoing = message_item.message.direction == Dino.Entities.Message.DIRECTION_SENT;
         this.sender_name = Dino.get_participant_display_name(stream_interactor, message_item.conversation, message_item.jid);
 
+        this.edited = message_item.message.edit_to != null;
+
         update_state();
         message_item.notify["mark"].connect(update_state);
+    }
+
+    /* The message got corrected: @new_item is the same item with another message */
+    internal void replace_item(Dino.MessageItem new_item) {
+        item.notify["mark"].disconnect(update_state);
+        item = new_item;
+
+        string? text = Dino.message_body_without_reply_fallback(new_item.message);
+        body = text ?? "";
+        edited = true;
+        error_text = null;
+
+        update_state();
+        new_item.notify["mark"].connect(update_state);
+    }
+
+    internal Dino.Entities.Message? dino_message {
+        get {
+            var message_item = item as Dino.MessageItem;
+            return message_item != null ? message_item.message : null;
+        }
     }
 
     internal Message.from_file_item(Client client, Dino.FileItem file_item) {

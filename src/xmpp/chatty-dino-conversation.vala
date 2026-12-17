@@ -112,6 +112,7 @@ public class Conversation : Object {
             if (message != null) loaded += message;
         }
         if (loaded.length > 0) messages.splice(0, 0, loaded);
+        update_editable();
     }
 
     internal void on_new_item(Dino.ContentItem item) {
@@ -135,6 +136,45 @@ public class Conversation : Object {
         if (message != null) messages.insert(position, message);
 
         update_unread();
+        update_editable();
+    }
+
+    /* A message was corrected, by its sender or from here */
+    internal void on_correction(Dino.MessageItem item) {
+        for (uint i = messages.get_n_items(); i > 0; i--) {
+            var message = (Message) messages.get_item(i - 1);
+            if (message.item.id == item.id && !message.is_file) {
+                message.replace_item(item);
+                break;
+            }
+        }
+        update_editable();
+    }
+
+    private weak Message? editable;
+
+    /*
+     * Only the last message sent from here can be corrected, which is what
+     * XEP-0308 asks for and what libdino allows. So it's the newest sent
+     * message or none.
+     */
+    internal void update_editable() {
+        Message? candidate = null;
+
+        for (uint i = messages.get_n_items(); i > 0; i--) {
+            var message = (Message) messages.get_item(i - 1);
+            if (!message.outgoing) continue;
+
+            if (!message.is_file && message.dino_message != null && message.state != MessageState.FAILED &&
+                client.stream_interactor.get_module(Dino.MessageCorrection.IDENTITY).is_own_correction_allowed(dino, message.dino_message)) {
+                candidate = message;
+            }
+            break;
+        }
+
+        if (editable != null && editable != candidate) editable.can_edit = false;
+        if (candidate != null && !candidate.can_edit) candidate.can_edit = true;
+        editable = candidate;
     }
 
     /* The server or the recipient's server refused a message we sent */
@@ -196,6 +236,29 @@ public class Conversation : Object {
         yield check_can_encrypt();
 
         Dino.send_message(dino, text, 0, null, new Gee.ArrayList<Xmpp.Xep.MessageMarkup.Span>());
+    }
+
+    /**
+     * Replace the text of the sent message @message with @text, for the
+     * user and for everybody in the conversation. The message has to be
+     * one with can_edit set. The new text is encrypted like a new message.
+     */
+    public async void edit_text(Message message, string text) throws Error {
+        if (text.strip().length == 0) {
+            throw new IOError.INVALID_ARGUMENT(_("A message can't be empty"));
+        }
+
+        yield check_can_encrypt();
+
+        /* Things may have changed while looking for keys */
+        update_editable();
+        Dino.Entities.Message? dino_message = message.dino_message;
+        if (!message.can_edit || dino_message == null) {
+            throw new IOError.NOT_SUPPORTED(_("Only the last message you sent from this device can be edited"));
+        }
+        if (message.body == text) return;
+
+        Dino.send_message(dino, text, dino_message.quoted_item_id, dino_message, new Gee.ArrayList<Xmpp.Xep.MessageMarkup.Span>());
     }
 
     /* In an encrypted conversation, throw if a recipient can't decrypt */

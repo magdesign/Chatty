@@ -411,6 +411,11 @@ public class Account : Object {
                 state = AccountState.DISCONNECTED;
                 break;
         }
+
+        /* Which message can be corrected depends on being connected */
+        for (uint i = 0; i < conversations.get_n_items(); i++) {
+            ((Conversation) conversations.get_item(i)).update_editable();
+        }
     }
 
     internal void on_error(Dino.ConnectionManager.ConnectionError connection_error) {
