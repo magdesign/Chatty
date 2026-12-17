@@ -222,6 +222,90 @@ public class Account : Object {
         return devices;
     }
 
+    /**
+     * Add @jid to the contact list of the account and ask to see when the
+     * contact is online. Needs the account to be connected.
+     */
+    public void add_contact(string jid, string? name) throws Error {
+        Xmpp.Jid parsed;
+
+        try {
+            parsed = Xmpp.Jid.from_string(jid).bare_jid;
+        } catch (Xmpp.InvalidJidError e) {
+            throw new IOError.INVALID_ARGUMENT("“%s” isn't a valid XMPP address: %s", jid, e.message);
+        }
+        if (parsed.localpart == null) {
+            throw new IOError.INVALID_ARGUMENT("“%s” isn't a valid XMPP address", jid);
+        }
+        if (state != AccountState.CONNECTED) {
+            throw new IOError.NOT_CONNECTED("The account %s isn't connected", this.jid);
+        }
+
+        string? handle = (name != null && name.strip().length > 0) ? name.strip() : null;
+        client.stream_interactor.get_module(Dino.RosterManager.IDENTITY).add_jid(dino, parsed, handle);
+        client.stream_interactor.get_module(Dino.PresenceManager.IDENTITY).request_subscription(dino, parsed);
+    }
+
+    /**
+     * Join the group chat @room_jid, creating it if it doesn't exist and the
+     * server allows that. @nick defaults to the user name of the account.
+     */
+    public async Conversation join_room(string room_jid, string? nick, string? password) throws Error {
+        Xmpp.Jid parsed;
+
+        try {
+            parsed = Xmpp.Jid.from_string(room_jid).bare_jid;
+        } catch (Xmpp.InvalidJidError e) {
+            throw new IOError.INVALID_ARGUMENT("“%s” isn't a valid group chat address: %s", room_jid, e.message);
+        }
+        if (parsed.localpart == null) {
+            throw new IOError.INVALID_ARGUMENT("“%s” isn't a valid group chat address", room_jid);
+        }
+        if (state != AccountState.CONNECTED) {
+            throw new IOError.NOT_CONNECTED("The account %s isn't connected", this.jid);
+        }
+
+        string? nick_ = (nick != null && nick.strip().length > 0) ? nick.strip() : null;
+        string? password_ = (password != null && password.length > 0) ? password : null;
+
+        var muc_manager = client.stream_interactor.get_module(Dino.MucManager.IDENTITY);
+        Xmpp.Xep.Muc.JoinResult? result = yield muc_manager.join(dino, parsed, nick_, password_);
+
+        if (result == null) {
+            throw new IOError.NOT_CONNECTED("The account %s isn't connected", this.jid);
+        }
+        if (result.nick == null) {
+            if (result.muc_error != null) {
+                switch (result.muc_error) {
+                    case Xmpp.Xep.Muc.MucEnterError.PASSWORD_REQUIRED:
+                        throw new IOError.PERMISSION_DENIED(_("The group chat needs a password"));
+                    case Xmpp.Xep.Muc.MucEnterError.BANNED:
+                        throw new IOError.PERMISSION_DENIED(_("You are banned from the group chat"));
+                    case Xmpp.Xep.Muc.MucEnterError.NOT_IN_MEMBER_LIST:
+                        throw new IOError.PERMISSION_DENIED(_("The group chat is for members only"));
+                    case Xmpp.Xep.Muc.MucEnterError.ROOM_DOESNT_EXIST:
+                    case Xmpp.Xep.Muc.MucEnterError.CREATION_RESTRICTED:
+                        throw new IOError.NOT_FOUND(_("The group chat doesn't exist"));
+                    case Xmpp.Xep.Muc.MucEnterError.USE_RESERVED_ROOMNICK:
+                    case Xmpp.Xep.Muc.MucEnterError.NICK_CONFLICT:
+                        throw new IOError.EXISTS(_("The nickname is in use, choose another one"));
+                    case Xmpp.Xep.Muc.MucEnterError.OCCUPANT_LIMIT_REACHED:
+                        throw new IOError.FAILED(_("The group chat is full"));
+                }
+            }
+            throw new IOError.FAILED(_("Joining the group chat failed"));
+        }
+
+        /* libdino opened the conversation when the join completed */
+        var conversation_manager = client.stream_interactor.get_module(Dino.ConversationManager.IDENTITY);
+        Dino.Entities.Conversation? dino_conversation = conversation_manager.get_conversation(parsed, dino, Dino.Entities.Conversation.Type.GROUPCHAT);
+        Conversation? conversation = dino_conversation != null ? find_conversation(dino_conversation) : null;
+        if (conversation == null) {
+            throw new IOError.FAILED(_("Joining the group chat failed"));
+        }
+        return conversation;
+    }
+
     internal Conversation? find_conversation(Dino.Entities.Conversation dino_conversation) {
         for (uint i = 0; i < conversations.get_n_items(); i++) {
             var conversation = (Conversation) conversations.get_item(i);

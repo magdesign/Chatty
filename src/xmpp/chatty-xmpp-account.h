@@ -23,6 +23,19 @@ ChattyDinoAccount *chatty_xmpp_account_get_dino_account (ChattyXmppAccount *self
 GListModel        *chatty_xmpp_account_get_chat_list    (ChattyXmppAccount *self);
 ChattyChat        *chatty_xmpp_account_find_chat        (ChattyXmppAccount *self,
                                                          const char        *chat_id);
+gboolean           chatty_xmpp_account_add_contact      (ChattyXmppAccount *self,
+                                                         const char        *username,
+                                                         const char        *name,
+                                                         GError           **error);
+void               chatty_xmpp_account_join_room_async  (ChattyXmppAccount   *self,
+                                                         const char          *room,
+                                                         const char          *nick,
+                                                         const char          *password,
+                                                         GAsyncReadyCallback  callback,
+                                                         gpointer             user_data);
+ChattyChat        *chatty_xmpp_account_join_room_finish (ChattyXmppAccount  *self,
+                                                         GAsyncResult       *result,
+                                                         GError            **error);
 void               chatty_xmpp_account_set_password_async  (ChattyXmppAccount   *self,
                                                             const char          *password,
                                                             GAsyncReadyCallback  callback,

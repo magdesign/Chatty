@@ -586,6 +586,128 @@ chatty_xmpp_account_find_chat (ChattyXmppAccount *self,
 }
 
 /**
+ * chatty_xmpp_account_add_contact:
+ * @self: A #ChattyXmppAccount
+ * @username: The XMPP address of the contact
+ * @name: (nullable): The name to show for the contact
+ * @error: (nullable): A #GError
+ *
+ * Add @username to the contact list of the account and ask
+ * the contact to share the online status.  The account has to
+ * be connected.
+ *
+ * Returns: %TRUE on success, %FALSE with @error set otherwise.
+ */
+gboolean
+chatty_xmpp_account_add_contact (ChattyXmppAccount  *self,
+                                 const char         *username,
+                                 const char         *name,
+                                 GError            **error)
+{
+  GError *local_error = NULL;
+
+  g_return_val_if_fail (CHATTY_IS_XMPP_ACCOUNT (self), FALSE);
+  g_return_val_if_fail (username && *username, FALSE);
+
+  chatty_dino_account_add_contact (self->dino_account, username, name, &local_error);
+
+  if (local_error) {
+    g_propagate_error (error, local_error);
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
+static void
+xmpp_account_join_room_cb (GObject      *object,
+                           GAsyncResult *result,
+                           gpointer      user_data)
+{
+  ChattyXmppAccount *self;
+  g_autoptr(GTask) task = user_data;
+  g_autoptr(ChattyDinoConversation) conversation = NULL;
+  g_autofree char *chat_id = NULL;
+  ChattyChat *chat;
+  GError *error = NULL;
+
+  g_assert (G_IS_TASK (task));
+
+  self = g_task_get_source_object (task);
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  conversation = chatty_dino_account_join_room_finish (self->dino_account, result, &error);
+
+  if (error) {
+    g_task_return_error (task, error);
+    return;
+  }
+
+  /* The conversation is in our chat list by now */
+  chat_id = chatty_dino_conversation_get_jid (conversation);
+  chat = chatty_xmpp_account_find_chat (self, chat_id);
+
+  if (chat)
+    g_task_return_pointer (task, g_object_ref (chat), g_object_unref);
+  else
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED,
+                             "Group chat “%s” vanished", chat_id);
+}
+
+/**
+ * chatty_xmpp_account_join_room_async:
+ * @self: A #ChattyXmppAccount
+ * @room: The address of the group chat
+ * @nick: (nullable): The nickname to use
+ * @password: (nullable): The password of the group chat
+ * @callback: A #GAsyncReadyCallback
+ * @user_data: The user data for @callback
+ *
+ * Join the group chat @room.  It's created if it doesn't
+ * exist and the server allows that.
+ */
+void
+chatty_xmpp_account_join_room_async (ChattyXmppAccount   *self,
+                                     const char          *room,
+                                     const char          *nick,
+                                     const char          *password,
+                                     GAsyncReadyCallback  callback,
+                                     gpointer             user_data)
+{
+  GTask *task;
+
+  g_return_if_fail (CHATTY_IS_XMPP_ACCOUNT (self));
+  g_return_if_fail (room && *room);
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_xmpp_account_join_room_async);
+
+  CHATTY_DEBUG (room, "Joining group chat");
+  chatty_dino_account_join_room (self->dino_account, room, nick, password,
+                                 xmpp_account_join_room_cb, task);
+}
+
+/**
+ * chatty_xmpp_account_join_room_finish:
+ * @self: A #ChattyXmppAccount
+ * @result: A #GAsyncResult
+ * @error: (nullable): A #GError
+ *
+ * Returns: (transfer full): The chat of the group chat or
+ * %NULL on error.
+ */
+ChattyChat *
+chatty_xmpp_account_join_room_finish (ChattyXmppAccount  *self,
+                                      GAsyncResult       *result,
+                                      GError            **error)
+{
+  g_return_val_if_fail (CHATTY_IS_XMPP_ACCOUNT (self), NULL);
+  g_return_val_if_fail (G_IS_TASK (result), NULL);
+
+  return g_task_propagate_pointer (G_TASK (result), error);
+}
+
+/**
  * chatty_xmpp_account_set_password_async:
  * @self: A #ChattyXmppAccount
  * @password: The new password

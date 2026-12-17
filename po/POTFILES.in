@@ -88,6 +88,7 @@ src/ui/chatty-verification-page.ui
 src/ui/chatty-window.ui
 src/ui/chatty-xmpp-account-details.ui
 src/ui/help-overlay.ui
+src/xmpp/chatty-dino-account.vala
 src/xmpp/chatty-dino-conversation.vala
 src/xmpp/chatty-dino-secrets.vala
 src/users/chatty-account.c
