@@ -10,6 +10,7 @@ src_inc += include_directories('users')
 
 subdir('matrix')
 subdir('mm')
+subdir('xmpp')
 
 libsrc += [
   'contrib/demotaggedentry.c',

@@ -49,7 +49,7 @@
 
 struct _ChattyApplication
 {
-  AdwApplication  parent_instance;
+  ChattyDinoApplication  parent_instance;
 
   GtkWidget      *main_window;
   ChattySettings *settings;
@@ -59,7 +59,7 @@ struct _ChattyApplication
   guint open_uri_id;
 };
 
-G_DEFINE_TYPE (ChattyApplication, chatty_application, ADW_TYPE_APPLICATION)
+G_DEFINE_TYPE (ChattyApplication, chatty_application, CHATTY_DINO_TYPE_APPLICATION)
 
 static gboolean    cmd_verbose_cb   (const char *option_name,
                                      const char *value,
