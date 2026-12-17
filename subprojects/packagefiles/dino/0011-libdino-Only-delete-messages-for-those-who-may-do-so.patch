@@ -1,0 +1,43 @@
+From 9e69503d63d8770499cd064419ec4c50be51c6dc Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 00:36:19 +0200
+Subject: [PATCH 11/12] libdino: Only delete messages for those who may do so
+
+Whether the sender of a retraction is allowed to remove the message
+was checked and logged, but the message was removed anyway. Anybody
+who knew the id of a message, like the other side of a chat or
+everybody in a group chat, could remove messages of others from the
+history.
+
+Remove the message only if the check allows it: in chats if the
+retraction comes from the sender of the message, in group chats if
+it comes from the group chat itself, on behalf of a moderator.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ libdino/src/service/message_deletion.vala | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/libdino/src/service/message_deletion.vala b/libdino/src/service/message_deletion.vala
+index 05acc619..89901c9d 100644
+--- a/libdino/src/service/message_deletion.vala
++++ b/libdino/src/service/message_deletion.vala
+@@ -96,10 +96,12 @@ namespace Dino {
+ 
+             ContentItem? content_item = stream_interactor.get_module(ContentItemStore.IDENTITY).get_content_item_for_referencing_id(conversation, delete_message_id);
+             if (content_item != null) {
++                bool allowed = is_removal_allowed(conversation, content_item, stanza.from);
+                 debug("Deletion request: %s wants to remove message %s content item id %i. Allowed: %b",
+-                        message.from.to_string(), delete_message_id, content_item.id,
+-                        is_removal_allowed(conversation, content_item, stanza.from));
+-                delete_locally(conversation, content_item, stanza.from);
++                        message.from.to_string(), delete_message_id, content_item.id, allowed);
++                if (allowed) {
++                    delete_locally(conversation, content_item, stanza.from);
++                }
+             }
+ 
+             return false;
+-- 
+2.55.0
+

@@ -1,0 +1,96 @@
+From 82289e34c5caca43bf89dd3111a096a0b249148f Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Fri, 18 Dec 2026 00:45:52 +0200
+Subject: [PATCH 12/12] libdino: Delete messages on devices that were offline
+
+A device that was offline when a message got deleted kept showing
+it, for two reasons:
+
+The retraction has no body, so servers neither stored it for the
+recipient nor archived it. Ask them to with a storage hint, as
+XEP-0424 recommends.
+
+When catching up with the archive the newest messages come first,
+the retraction before the message it is for, and a retraction for an
+unknown message was dropped. Keep those around and apply them once
+the message arrives, if its sender may remove it.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ libdino/src/service/message_deletion.vala | 39 +++++++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+
+diff --git a/libdino/src/service/message_deletion.vala b/libdino/src/service/message_deletion.vala
+index 89901c9d..2286c221 100644
+--- a/libdino/src/service/message_deletion.vala
++++ b/libdino/src/service/message_deletion.vala
+@@ -15,6 +15,17 @@ namespace Dino {
+         private StreamInteractor stream_interactor;
+         private Database db;
+ 
++        // Retractions of messages we don't have (yet). When catching up with
++        // the archive, the newest messages come first: the retraction before
++        // the message it's for.
++        private class PendingRetraction {
++            public Conversation conversation;
++            public string message_id;
++            public Jid removed_by;
++        }
++        private const int MAX_PENDING_RETRACTIONS = 500;
++        private Gee.List<PendingRetraction> pending_retractions = new ArrayList<PendingRetraction>();
++
+         public static void start(StreamInteractor stream_interactor, Database db) {
+             MessageDeletion m = new MessageDeletion(stream_interactor, db);
+             stream_interactor.add_module(m);
+@@ -25,6 +36,28 @@ namespace Dino {
+             this.db = db;
+ 
+             stream_interactor.get_module(MessageProcessor.IDENTITY).received_pipeline.connect(this);
++            stream_interactor.get_module(ContentItemStore.IDENTITY).new_item.connect(on_new_item);
++        }
++
++        private void on_new_item(ContentItem content_item, Conversation conversation) {
++            if (pending_retractions.is_empty) return;
++
++            string? message_id = stream_interactor.get_module(ContentItemStore.IDENTITY).get_message_id_for_content_item(conversation, content_item);
++            if (message_id == null) return;
++
++            foreach (PendingRetraction retraction in pending_retractions) {
++                if (retraction.message_id != message_id || !retraction.conversation.equals(conversation)) continue;
++
++                pending_retractions.remove(retraction);
++
++                bool allowed = is_removal_allowed(conversation, content_item, retraction.removed_by);
++                debug("Deletion request from before: %s wanted to remove message %s content item id %i. Allowed: %b",
++                        retraction.removed_by.to_string(), message_id, content_item.id, allowed);
++                if (allowed) {
++                    delete_locally(conversation, content_item, retraction.removed_by);
++                }
++                break;
++            }
+         }
+ 
+         public bool is_deletable(Conversation conversation, ContentItem content_item) {
+@@ -52,6 +85,8 @@ namespace Dino {
+             if (conversation.type_ == Conversation.Type.CHAT) {
+                 MessageStanza stanza = new MessageStanza() { to = conversation.counterpart };
+                 Xmpp.Xep.MessageRetraction.set_retract_id(stanza, message_id_to_delete);
++                // Without a body it wouldn't be kept for devices that are offline
++                Xmpp.Xep.MessageProcessingHints.set_message_hint(stanza, Xmpp.Xep.MessageProcessingHints.HINT_STORE);
+                 stream.get_module(MessageModule.IDENTITY).send_message(stream, stanza);
+                 delete_locally(conversation, content_item, conversation.account.bare_jid);
+             } else if (conversation.type_.is_muc_semantic()) {
+@@ -102,6 +137,10 @@ namespace Dino {
+                 if (allowed) {
+                     delete_locally(conversation, content_item, stanza.from);
+                 }
++            } else {
++                // Whether it's allowed is checked once the message is there
++                if (pending_retractions.size >= MAX_PENDING_RETRACTIONS) pending_retractions.remove_at(0);
++                pending_retractions.add(new PendingRetraction() { conversation=conversation, message_id=delete_message_id, removed_by=stanza.from });
+             }
+ 
+             return false;
+-- 
+2.55.0
+
