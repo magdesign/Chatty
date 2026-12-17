@@ -314,6 +314,129 @@ chat_page_delete_requested_cb (ChattyChatPage *self,
   adw_dialog_present (dialog, GTK_WIDGET (self));
 }
 
+static void
+chat_page_edit_done_cb (GObject      *object,
+                        GAsyncResult *result,
+                        gpointer      user_data)
+{
+  g_autoptr(ChattyChatPage) self = user_data;
+  g_autoptr(GError) error = NULL;
+
+  g_assert (CHATTY_IS_CHAT_PAGE (self));
+
+  if (!chatty_chat_edit_message_finish (CHATTY_CHAT (object), result, &error)) {
+    AdwDialog *dialog;
+
+    g_warning ("Failed to edit message: %s", error->message);
+    dialog = adw_alert_dialog_new (_("Failed to Edit Message"), NULL);
+    adw_alert_dialog_set_body (ADW_ALERT_DIALOG (dialog), error->message);
+    adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
+    adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
+    adw_dialog_present (dialog, GTK_WIDGET (self));
+  }
+}
+
+/* Connected swapped so @self is the first argument */
+static void
+chat_page_edit_response_cb (ChattyChatPage *self,
+                            const char     *response,
+                            AdwAlertDialog *dialog)
+{
+  ChattyMessage *message = g_object_get_data (G_OBJECT (dialog), "message");
+  GtkTextBuffer *buffer = g_object_get_data (G_OBJECT (dialog), "buffer");
+  g_autofree char *text = NULL;
+  GtkTextIter start, end;
+
+  g_assert (CHATTY_IS_CHAT_PAGE (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+  g_assert (GTK_IS_TEXT_BUFFER (buffer));
+
+  if (g_strcmp0 (response, "save") != 0 || !self->chat)
+    return;
+
+  gtk_text_buffer_get_bounds (buffer, &start, &end);
+  text = gtk_text_buffer_get_text (buffer, &start, &end, FALSE);
+  g_strstrip (text);
+
+  /* Nothing to do if the text is the same, and no text is no message */
+  if (!*text || g_strcmp0 (text, chatty_message_get_text (message)) == 0)
+    return;
+
+  chatty_chat_edit_message_async (self->chat, message, text,
+                                  chat_page_edit_done_cb,
+                                  g_object_ref (self));
+}
+
+static void
+chat_page_edit_buffer_changed_cb (AdwAlertDialog *dialog,
+                                  GtkTextBuffer  *buffer)
+{
+  g_autofree char *text = NULL;
+  GtkTextIter start, end;
+
+  g_assert (ADW_IS_ALERT_DIALOG (dialog));
+  g_assert (GTK_IS_TEXT_BUFFER (buffer));
+
+  gtk_text_buffer_get_bounds (buffer, &start, &end);
+  text = gtk_text_buffer_get_text (buffer, &start, &end, FALSE);
+
+  adw_alert_dialog_set_response_enabled (dialog, "save", *g_strstrip (text) != '\0');
+}
+
+static void
+chat_page_edit_requested_cb (ChattyChatPage *self,
+                             ChattyMessage  *message)
+{
+  GtkWidget *scrolled, *text_view;
+  GtkTextBuffer *buffer;
+  AdwDialog *dialog;
+
+  g_assert (CHATTY_IS_CHAT_PAGE (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  dialog = adw_alert_dialog_new (_("Edit Message"), NULL);
+  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
+                                  "cancel", _("_Cancel"),
+                                  "save", _("_Save"),
+                                  NULL);
+  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "save",
+                                            ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
+
+  text_view = gtk_text_view_new ();
+  gtk_text_view_set_wrap_mode (GTK_TEXT_VIEW (text_view), GTK_WRAP_WORD_CHAR);
+  gtk_text_view_set_top_margin (GTK_TEXT_VIEW (text_view), 9);
+  gtk_text_view_set_bottom_margin (GTK_TEXT_VIEW (text_view), 9);
+  gtk_text_view_set_left_margin (GTK_TEXT_VIEW (text_view), 9);
+  gtk_text_view_set_right_margin (GTK_TEXT_VIEW (text_view), 9);
+  buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (text_view));
+  gtk_text_buffer_set_text (buffer, chatty_message_get_text (message), -1);
+
+  scrolled = gtk_scrolled_window_new ();
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scrolled),
+                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_min_content_height (GTK_SCROLLED_WINDOW (scrolled), 72);
+  gtk_scrolled_window_set_max_content_height (GTK_SCROLLED_WINDOW (scrolled), 192);
+  gtk_scrolled_window_set_propagate_natural_height (GTK_SCROLLED_WINDOW (scrolled), TRUE);
+  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scrolled), text_view);
+  gtk_widget_add_css_class (scrolled, "card");
+  gtk_widget_set_overflow (scrolled, GTK_OVERFLOW_HIDDEN);
+  adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), scrolled);
+  adw_dialog_set_focus (dialog, text_view);
+
+  g_object_set_data_full (G_OBJECT (dialog), "message",
+                          g_object_ref (message), g_object_unref);
+  g_object_set_data_full (G_OBJECT (dialog), "buffer",
+                          g_object_ref (buffer), g_object_unref);
+  g_signal_connect_object (buffer, "changed",
+                           G_CALLBACK (chat_page_edit_buffer_changed_cb),
+                           dialog, G_CONNECT_SWAPPED);
+  g_signal_connect_object (dialog, "response",
+                           G_CALLBACK (chat_page_edit_response_cb),
+                           self, G_CONNECT_SWAPPED);
+  adw_dialog_present (dialog, GTK_WIDGET (self));
+}
+
 static GtkWidget *
 chat_page_message_row_new (ChattyMessage  *message,
                            ChattyChatPage *self)
@@ -330,6 +453,9 @@ chat_page_message_row_new (ChattyMessage  *message,
                                 chatty_message_get_user_alias (message));
   g_signal_connect_object (row, "delete-requested",
                            G_CALLBACK (chat_page_delete_requested_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (row, "edit-requested",
+                           G_CALLBACK (chat_page_edit_requested_cb),
                            self, G_CONNECT_SWAPPED);
 
   return GTK_WIDGET (row);
