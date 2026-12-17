@@ -314,6 +314,26 @@ message_has_body (gpointer user_data)
   return g_strcmp0 (chatty_dino_message_get_body (wait->message), wait->body) == 0;
 }
 
+static guint
+count_messages (ChattyDinoConversation *conversation,
+                const char             *body)
+{
+  GListModel *messages;
+  guint n_items, count = 0;
+
+  messages = G_LIST_MODEL (chatty_dino_conversation_get_messages (conversation));
+  n_items = g_list_model_get_n_items (messages);
+
+  for (guint i = 0; i < n_items; i++) {
+    g_autoptr(ChattyDinoMessage) message = g_list_model_get_item (messages, i);
+
+    if (g_strcmp0 (chatty_dino_message_get_body (message), body) == 0)
+      count++;
+  }
+
+  return count;
+}
+
 static void
 edit_text (ChattyDinoConversation  *conversation,
            ChattyDinoMessage       *message,
@@ -489,6 +509,7 @@ test_xmpp_live_chat (void)
   g_autofree char *plain_text = NULL;
   const char *user_a, *user_b;
   StateWait state_wait;
+  g_autofree char *bob_asked = NULL;
 
   user_a = g_getenv ("CHATTY_TEST_XMPP_USER_A");
   user_b = g_getenv ("CHATTY_TEST_XMPP_USER_B");
@@ -592,15 +613,11 @@ test_xmpp_live_chat (void)
     g_autofree char *edited = g_strdup_printf ("Hello Bob, edited (%s)", run_id);
     g_autofree char *edited_again = g_strdup_printf ("Hello Bob, edited twice (%s)", run_id);
     BodyWait body_wait;
-    guint n_alice, n_bob;
 
     g_assert_true (chatty_dino_message_get_can_edit (sent));
     g_assert_false (chatty_dino_message_get_edited (sent));
     g_assert_false (chatty_dino_message_get_can_edit (reply));
     g_assert_false (chatty_dino_message_get_can_edit (received));
-
-    n_alice = g_list_model_get_n_items (G_LIST_MODEL (chatty_dino_conversation_get_messages (alice_chat)));
-    n_bob = g_list_model_get_n_items (G_LIST_MODEL (chatty_dino_conversation_get_messages (bob_chat)));
 
     edit_text (alice_chat, sent, edited, &error);
     g_assert_no_error (error);
@@ -621,9 +638,14 @@ test_xmpp_live_chat (void)
     body_wait.body = edited_again;
     wait_until (message_has_body, &body_wait, "message edited again");
 
-    /* An edit is no new message */
-    g_assert_cmpuint (g_list_model_get_n_items (G_LIST_MODEL (chatty_dino_conversation_get_messages (alice_chat))), ==, n_alice);
-    g_assert_cmpuint (g_list_model_get_n_items (G_LIST_MODEL (chatty_dino_conversation_get_messages (bob_chat))), ==, n_bob);
+    /* An edit is no new message: there's one with the new text and
+     * none with an old one */
+    g_assert_cmpuint (count_messages (alice_chat, edited_again), ==, 1);
+    g_assert_cmpuint (count_messages (bob_chat, edited_again), ==, 1);
+    g_assert_cmpuint (count_messages (alice_chat, edited), ==, 0);
+    g_assert_cmpuint (count_messages (bob_chat, edited), ==, 0);
+    g_assert_cmpuint (count_messages (alice_chat, hello_bob), ==, 0);
+    g_assert_cmpuint (count_messages (bob_chat, hello_bob), ==, 0);
 
     /* Nobody can edit what others sent, and a message can't become empty */
     edit_text (alice_chat, reply, "Not mine", &error);
@@ -738,6 +760,7 @@ test_xmpp_live_chat (void)
     gulong id;
 
     id = g_signal_connect (alice, "contact-request", G_CALLBACK (contact_request_cb), &requester);
+    g_signal_connect (bob, "contact-request", G_CALLBACK (contact_request_cb), &bob_asked);
 
     chatty_dino_account_add_contact (bob, user_a, "Alice", &error);
     g_assert_no_error (error);
@@ -765,6 +788,9 @@ test_xmpp_live_chat (void)
     g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
     g_clear_error (&error);
   }
+
+  /* Bob added Alice himself, so he never got asked about her request */
+  g_assert_null (bob_asked);
 
   /* A message the server can't deliver fails, and we get to know why */
   {

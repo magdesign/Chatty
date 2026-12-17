@@ -124,6 +124,14 @@ public class Client : Object {
         stream_interactor.get_module(Dino.MucManager.IDENTITY).room_info_updated.connect(on_name_changed);
 
         stream_interactor.get_module(Dino.PresenceManager.IDENTITY).received_subscription_request.connect((jid, dino_account) => {
+            /* Who the user added as contact may see the user as well: that's
+             * the answer to the request the user sent */
+            Xmpp.Roster.Item? item = stream_interactor.get_module(Dino.RosterManager.IDENTITY).get_roster_item(dino_account, jid);
+            if (item != null && (item.subscription == Xmpp.Roster.Item.SUBSCRIPTION_TO || item.subscription_requested)) {
+                stream_interactor.get_module(Dino.PresenceManager.IDENTITY).approve_subscription(dino_account, jid);
+                return;
+            }
+
             Account? account = find_account(dino_account);
             if (account != null) account.contact_request(jid.bare_jid.to_string());
         });
