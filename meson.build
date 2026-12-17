@@ -21,8 +21,6 @@ adw_version_arr = adw_version.split('.')
 adw_major = adw_version_arr[0]
 adw_minor = adw_version_arr[1]
 
-purple_dep = dependency('purple', required: get_option('purple'))
-
 libspell_dep = dependency('libspelling-1', required: false)
 
 app_id = 'sm.puri.Chatty'
@@ -31,7 +29,6 @@ if get_option('profile') == 'devel'
 endif
 
 config_h = configuration_data()
-config_h.set('PURPLE_ENABLED', purple_dep.found())
 config_h.set('LIBSPELL_ENABLED', libspell_dep.found())
 config_h.set_quoted('GETTEXT_PACKAGE', 'purism-chatty')
 config_h.set_quoted('LOCALEDIR', join_paths(get_option('prefix'), get_option('localedir')))
@@ -150,7 +147,6 @@ summary({'Target': system,
         section: 'Toolchain')
 
 summary({'Build type': get_option('buildtype'),
-         'libpurple': purple_dep.found(),
          'libspelling': libspell_dep.found(),
          'Documentation:': get_option('gtk_doc'),
         },

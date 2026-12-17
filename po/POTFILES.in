@@ -32,11 +32,6 @@ src/chatty-message.h
 src/chatty-notification.c
 src/chatty-notification.h
 src/chatty-side-bar.c
-src/purple/chatty-purple-notify.c
-src/purple/chatty-purple-notify.h
-src/purple/chatty-purple-request.c
-src/purple/chatty-purple-request.h
-src/purple/chatty-purple.c
 src/chatty-settings.c
 src/chatty-settings.h
 src/chatty-verification-page.c
@@ -97,7 +92,3 @@ src/users/chatty-contact.c
 src/users/chatty-contact.h
 src/users/chatty-item.c
 src/users/chatty-item.h
-src/purple/chatty-pp-account.c
-src/purple/chatty-pp-account.h
-src/purple/chatty-pp-buddy.c
-src/purple/chatty-pp-buddy.h

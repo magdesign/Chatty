@@ -12,9 +12,6 @@
 
 #include <glib/gi18n.h>
 #include <glib.h>
-#ifdef PURPLE_ENABLED
-# include <purple.h>
-#endif
 
 #include "chatty-manager.h"
 #include "chatty-settings.h"
@@ -617,9 +614,6 @@ chatty_utils_groupname_is_valid (const char     *name,
 char *
 chatty_utils_get_purple_dir (void)
 {
-#ifdef PURPLE_ENABLED
-  return g_strdup (purple_user_dir ());
-#endif
   return g_build_filename (g_get_home_dir (), ".purple", NULL);
 }
 

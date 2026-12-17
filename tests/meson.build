@@ -14,12 +14,6 @@ env.set('GSETTINGS_BACKEND', 'memory')
 env.set('GSETTINGS_SCHEMA_DIR', join_paths(meson.project_build_root(), 'data'))
 env.set('MALLOC_CHECK_', '2')
 
-test_items = []
-
-if purple_dep.found()
-  test_items += ['account']
-endif
-
 test_items = [
   'chat',
   'clock',

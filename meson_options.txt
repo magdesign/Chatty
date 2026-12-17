@@ -1,6 +1,3 @@
-option('purple', type: 'feature', value: 'disabled',
-       description: 'Enable libpurple plugin')
-
 option('profile', type: 'combo', choices: ['default','devel'], value: 'default')
 
 option('tests', type: 'boolean', value: true,

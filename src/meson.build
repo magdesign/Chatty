@@ -8,11 +8,8 @@ version_h = vcs_tag(input: 'version.h.in',
 src_inc += include_directories('.')
 src_inc += include_directories('users')
 
-purple_plugdir = ''
-
 subdir('matrix')
 subdir('mm')
-subdir('purple')
 
 libsrc += [
   'contrib/demotaggedentry.c',
@@ -164,7 +161,6 @@ libchatty_dep = declare_dependency(
 
 executable('chatty', chatty_sources,
   install: true,
-  install_rpath: purple_plugdir,
   dependencies: libchatty_dep,
 )
 
