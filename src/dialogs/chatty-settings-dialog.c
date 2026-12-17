@@ -184,6 +184,30 @@ settings_dialog_set_save_state (ChattySettingsDialog *self,
 }
 
 static void
+settings_dialog_show_save_error (GError *error)
+{
+  AdwDialog *dialog;
+  GtkWindow *window;
+
+  g_assert (error);
+
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+
+  window = gtk_application_get_active_window (GTK_APPLICATION (g_application_get_default ()));
+  dialog = adw_alert_dialog_new (_("Error"), NULL);
+  adw_alert_dialog_format_body (ADW_ALERT_DIALOG (dialog),
+                                _("Error saving account: %s"),
+                                error->message);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
+
+  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "close");
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
+
+  adw_dialog_present (dialog, GTK_WIDGET (window));
+}
+
+static void
 settings_save_account_cb (GObject      *object,
                           GAsyncResult *result,
                           gpointer      user_data)
@@ -196,22 +220,7 @@ settings_save_account_cb (GObject      *object,
   settings_dialog_set_save_state (self, FALSE);
 
   if (error) {
-    if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-      AdwDialog *dialog;
-      GtkWindow *window;
-
-      window = gtk_application_get_active_window (GTK_APPLICATION (g_application_get_default ()));
-      dialog = adw_alert_dialog_new (_("Error"), NULL);
-      adw_alert_dialog_format_body (ADW_ALERT_DIALOG (dialog),
-                                      _("Error saving account: %s"),
-                                       error->message);
-      adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
-
-      adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "close");
-      adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
-
-      adw_dialog_present (dialog, GTK_WIDGET (window));
-    }
+    settings_dialog_show_save_error (error);
   } else {
     gtk_widget_set_visible (self->add_button, FALSE);
     gtk_stack_set_visible_child_name (GTK_STACK (self->main_stack), "main-settings");
