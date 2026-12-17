@@ -67,6 +67,14 @@ struct _ChattyChatClass
   gboolean          (*delete_message_finish) (ChattyChat    *chat,
                                               GAsyncResult  *result,
                                               GError       **error);
+  void              (*edit_message_async) (ChattyChat    *chat,
+                                           ChattyMessage *message,
+                                           const char    *text,
+                                           GAsyncReadyCallback callback,
+                                           gpointer       user_data);
+  gboolean          (*edit_message_finish) (ChattyChat    *chat,
+                                            GAsyncResult  *result,
+                                            GError       **error);
   void              (*get_files_async)    (ChattyChat    *self,
                                            ChattyMessage *message,
                                            GAsyncReadyCallback callback,
@@ -153,6 +161,14 @@ void                chatty_chat_delete_message_async (ChattyChat    *chat,
 gboolean            chatty_chat_delete_message_finish (ChattyChat    *self,
                                                        GAsyncResult  *result,
                                                        GError       **error);
+void                chatty_chat_edit_message_async (ChattyChat    *chat,
+                                                    ChattyMessage *message,
+                                                    const char    *text,
+                                                    GAsyncReadyCallback callback,
+                                                    gpointer       user_data);
+gboolean            chatty_chat_edit_message_finish (ChattyChat    *self,
+                                                     GAsyncResult  *result,
+                                                     GError       **error);
 void                chatty_chat_get_files_async    (ChattyChat    *self,
                                                     ChattyMessage *message,
                                                     GAsyncReadyCallback callback,
