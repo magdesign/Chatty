@@ -1,0 +1,15 @@
+[wrap-git]
+directory = dino
+url = https://github.com/dino/dino.git
+revision = bb79a5c3dd164a3e5aba6e3dda176942b950c9ad
+depth = 1
+# What libdino needs to be embedded into another application. See the
+# patches for details.
+diff_files =
+  dino/0001-meson-Allow-building-only-libdino-and-xmpp-vala.patch,
+  dino/0002-libdino-Allow-using-other-storage-and-cache-director.patch,
+  dino/0003-libdino-Split-starting-the-services-out-of-Applicati.patch,
+  dino/0004-omemo-Move-the-protocol-logic-into-libdino.patch,
+  dino/0005-libdino-Allow-keeping-account-passwords-out-of-the-d.patch,
+  dino/0006-meson-Tell-users-of-libdino-where-its-vapi-files-are.patch,
+  dino/0007-xmpp-vala-Handle-a-missing-displayed-synchronization.patch

@@ -1,0 +1,126 @@
+From 9bf32347c9f5fb8b064ff7e708a6f64e3d4e2601 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Thu, 17 Dec 2026 14:05:11 +0200
+Subject: [PATCH 1/7] meson: Allow building only libdino and xmpp-vala
+
+Add a `gui` option. When disabled the Dino application and the
+notification sound plugin aren't built and GTK, libadwaita,
+glycin-gtk4 and libqrencode aren't needed. This lets another
+application embed libdino as a meson subproject without building all
+of Dino.
+
+When built as a subproject the libraries are meant to be linked into
+the parent project, so don't install them, their headers and their
+vapi files in that case.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ libdino/meson.build   |  8 +++++---
+ meson.build           | 18 ++++++++++++------
+ meson_options.txt     |  1 +
+ xmpp-vala/meson.build |  6 ++++--
+ 4 files changed, 22 insertions(+), 11 deletions(-)
+
+diff --git a/libdino/meson.build b/libdino/meson.build
+index e6280395..825a2edb 100644
+--- a/libdino/meson.build
++++ b/libdino/meson.build
+@@ -144,11 +144,13 @@ c_args = vala_c_args + [
+ vala_args = [
+     '--vapidir', meson.current_source_dir() / 'vapi',
+ ]
+-lib_dino = library('libdino', sources, c_args: c_args, vala_args: vala_args, include_directories: include_directories('src'), dependencies: dependencies, name_prefix: '', version: '0.0', install: true, install_dir: [true, true, true], install_rpath: default_install_rpath)
++lib_dino = library('libdino', sources, c_args: c_args, vala_args: vala_args, include_directories: include_directories('src'), dependencies: dependencies, name_prefix: '', version: '0.0', install: install_libs, install_dir: [true, true, true], install_rpath: default_install_rpath)
+ dep_dino = declare_dependency(link_with: lib_dino, include_directories: include_directories('.', 'src'))
+ 
+-install_data('dino.deps', install_dir: get_option('datadir') / 'vala/vapi', install_tag: 'devel') # TODO: workaround for https://github.com/mesonbuild/meson/issues/9756
+-install_headers('src/dino_i18n.h')
++if install_libs
++    install_data('dino.deps', install_dir: get_option('datadir') / 'vala/vapi', install_tag: 'devel') # TODO: workaround for https://github.com/mesonbuild/meson/issues/9756
++    install_headers('src/dino_i18n.h')
++endif
+ 
+ if get_option('omemo').allowed() and dep_libomemo_c.found()
+     test_sources = [
+diff --git a/meson.build b/meson.build
+index b9eacf6b..87389f61 100644
+--- a/meson.build
++++ b/meson.build
+@@ -81,7 +81,7 @@ dep_gee = dependency('gee-0.8')
+ dep_gio = dependency('gio-2.0')
+ dep_glib = dependency('glib-2.0', version: '>=2.66')
+ dep_glycin = dependency('glycin-2')
+-dep_glycin_gtk4 = dependency('glycin-gtk4-2')
++dep_glycin_gtk4 = dependency('glycin-gtk4-2', required: get_option('gui'))
+ dep_gmodule = dependency('gmodule-2.0')
+ dep_gpgme = dependency('gpgme', disabler: true, required: get_option('openpgp'))
+ dep_gstreamer = dependency('gstreamer-1.0', version: '>=1.20', required: get_option('rtp'))
+@@ -89,11 +89,11 @@ dep_gstreamer_app = dependency('gstreamer-app-1.0', version: '>=1.20', required:
+ dep_gstreamer_audio = dependency('gstreamer-audio-1.0', version: '>=1.20', required: get_option('rtp'))
+ dep_gstreamer_rtp = dependency('gstreamer-rtp-1.0', version: '>=1.20', required: get_option('rtp'))
+ dep_gstreamer_video = dependency('gstreamer-video-1.0', version: '>=1.20', required: get_option('rtp'))
+-dep_gtk4 = dependency('gtk4', version: '>=4.14')
++dep_gtk4 = dependency('gtk4', version: '>=4.14', required: get_option('gui'))
+ dep_icu_uc = dependency('icu-uc')
+-dep_libadwaita = dependency('libadwaita-1', version: '>=1.5')
++dep_libadwaita = dependency('libadwaita-1', version: '>=1.5', required: get_option('gui'))
+ dep_libcanberra = dependency('libcanberra', disabler: true, required: get_option('plugin-notification-sound'))
+-dep_libqrencode = dependency('libqrencode', disabler: true, required: get_option('omemo'))
++dep_libqrencode = dependency('libqrencode', disabler: true, required: get_option('gui') ? get_option('omemo') : false)
+ dep_libsrtp2 = dependency('libsrtp2')
+ dep_libomemo_c = dependency('libomemo-c', disabler: true, required: get_option('omemo'))
+ dep_libsoup = dependency('libsoup-3.0')
+@@ -112,6 +112,10 @@ if not dep_webrtc_audio_processing.found() and get_option('voice-processing').en
+     error('No compatible webrtc-audio-processing found, but voice-processing option set to enabled.')
+ endif
+ 
++# The libraries are only installed when Dino is built on its own. Built as
++# subproject they are meant to be linked into the parent project.
++install_libs = not meson.is_subproject()
++
+ default_install_rpath = ''
+ if get_option('set-install-rpath')
+     default_install_rpath = get_option('prefix') / get_option('libdir')
+@@ -119,5 +123,7 @@ endif
+ 
+ subdir('xmpp-vala')
+ subdir('libdino')
+-subdir('main')
+-subdir('plugins')
++if get_option('gui')
++    subdir('main')
++    subdir('plugins')
++endif
+diff --git a/meson_options.txt b/meson_options.txt
+index 8134d955..c452e567 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -1,5 +1,6 @@
+ option('plugindir', type: 'string', value: 'dino/plugins', description: 'Dino plugin directory, relative to libdir')
+ 
++option('gui', type: 'boolean', value: true, description: 'Build the Dino application. Disable to only build libdino and xmpp-vala, e.g. to embed them into another application')
+ option('set-install-rpath', type: 'boolean', value: false, description: 'Set rpath of installed binaries to the configured libdir')
+ option('crypto-backend', type: 'combo', choices: ['auto', 'openssl', 'gnu'], value: 'auto', description: 'Preferred crypto backend')
+ 
+diff --git a/xmpp-vala/meson.build b/xmpp-vala/meson.build
+index 005033d1..6682f728 100644
+--- a/xmpp-vala/meson.build
++++ b/xmpp-vala/meson.build
+@@ -150,10 +150,12 @@ vala_args = [
+     '--vapidir', meson.current_source_dir() / 'vapi',
+ ]
+ 
+-lib_xmpp_vala = library('xmpp-vala', sources, c_args: c_args, vala_args: vala_args, dependencies: dependencies, version: '0.1', install: true, install_dir: [true, true, true], install_rpath: default_install_rpath)
++lib_xmpp_vala = library('xmpp-vala', sources, c_args: c_args, vala_args: vala_args, dependencies: dependencies, version: '0.1', install: install_libs, install_dir: [true, true, true], install_rpath: default_install_rpath)
+ dep_xmpp_vala = declare_dependency(link_with: lib_xmpp_vala, include_directories: include_directories('.'))
+ 
+-install_data('xmpp-vala.deps', install_dir: get_option('datadir') / 'vala/vapi', install_tag: 'devel') # TODO: workaround for https://github.com/mesonbuild/meson/issues/9756
++if install_libs
++    install_data('xmpp-vala.deps', install_dir: get_option('datadir') / 'vala/vapi', install_tag: 'devel') # TODO: workaround for https://github.com/mesonbuild/meson/issues/9756
++endif
+ 
+ test_sources = [
+     'tests/common.vala',
+-- 
+2.55.0
+

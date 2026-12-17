@@ -1,0 +1,54 @@
+From 148fa950eea955b046377c347c385c2438dc78f8 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Thu, 17 Dec 2026 14:06:46 +0200
+Subject: [PATCH 3/7] libdino: Split starting the services out of
+ Application.init()
+
+Application.init() opens the database and starts the services but
+also hooks Dino's behaviour into the GApplication: actions, the
+--print-xmpp option, xmpp:-URI handling and connecting all enabled
+accounts on startup.
+
+Move the first part into init_services() so applications embedding
+libdino can start the services without getting the rest.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ libdino/src/application.vala | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/libdino/src/application.vala b/libdino/src/application.vala
+index fefaca89..e3518843 100644
+--- a/libdino/src/application.vala
++++ b/libdino/src/application.vala
+@@ -27,7 +27,15 @@ public interface Application : GLib.Application {
+ 
+     public abstract void handle_uri(string jid, string query, Gee.Map<string, string> options);
+ 
+-    public void init() throws Error {
++    /**
++     * Open the database and start the services.
++     *
++     * init() does this and sets the application up for Dino: its actions and
++     * command line options, handling xmpp:-URIs and connecting the enabled
++     * accounts on startup. Applications that embed libdino and do these on
++     * their own call this instead of init().
++     */
++    public void init_services() throws Error {
+         if (DirUtils.create_with_parents(get_storage_dir(), 0700) == -1) {
+             throw new Error(-1, 0, "Could not create storage dir \"%s\": %s", get_storage_dir(), FileUtils.error_from_errno(errno).to_string());
+         }
+@@ -65,6 +73,10 @@ public interface Application : GLib.Application {
+         MessageDeletion.start(stream_interactor, db);
+         StatelessFileSharing.start(stream_interactor, db);
+         MucModels.start(stream_interactor, db);
++    }
++
++    public void init() throws Error {
++        init_services();
+ 
+         create_actions();
+ 
+-- 
+2.55.0
+

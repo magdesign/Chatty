@@ -17,4 +17,5 @@ debian/tmp
 .#*
 po/purims-chatty.pot
 subprojects/.wraplock
+subprojects/dino
 subprojects/libcmatrix

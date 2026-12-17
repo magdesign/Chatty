@@ -1,0 +1,32 @@
+From 40dbcf96880d848c7aa48085151c255b8ebefd06 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Thu, 17 Dec 2026 14:38:18 +0200
+Subject: [PATCH 7/7] xmpp-vala: Handle a missing displayed synchronization
+ node
+
+Pubsub's request_all() returns null if the server has no items, e.g.
+because the node of XEP-0490 doesn't exist yet on a fresh account.
+Iterating that raised a critical warning after every login:
+
+  gee_collection_get_size: assertion 'self != NULL' failed
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../src/module/xep/0490_message_displayed_synchronization.vala   | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/xmpp-vala/src/module/xep/0490_message_displayed_synchronization.vala b/xmpp-vala/src/module/xep/0490_message_displayed_synchronization.vala
+index efc21898..237d3433 100644
+--- a/xmpp-vala/src/module/xep/0490_message_displayed_synchronization.vala
++++ b/xmpp-vala/src/module/xep/0490_message_displayed_synchronization.vala
+@@ -38,6 +38,7 @@ namespace Xmpp.Xep.MessageDisplayedSynchronization {
+             pubsub.request_all.begin(stream, null, NS_URI, (_, res) => {
+                 try {
+                     Gee.List<StanzaNode>? items = pubsub.request_all.end(res);
++                    if (items == null) return;
+                     foreach (StanzaNode node_item in items) {
+                         handle_displayed_node_item(stream, node_item.get_attribute("id"), node_item.get_subnode("displayed", NS_URI));
+                     }
+-- 
+2.55.0
+

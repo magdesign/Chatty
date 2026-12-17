@@ -1,0 +1,504 @@
+From 7e11fb81ad0f24ea6eeeca6bcaa5d2a5051329a7 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Thu, 17 Dec 2026 14:13:10 +0200
+Subject: [PATCH 4/7] omemo: Move the protocol logic into libdino
+
+Only the user interface of OMEMO needs GTK. Move everything else
+next to the crypto primitives in libdino: the key database, the
+trust manager, the stream modules, the message de- and encryption
+and the file transfer and Jingle helpers.
+
+The new Dino.Plugins.Omemo.Backend sets these up for a stream
+interactor. It takes over the non UI half of Plugin.registered() and
+the libomemo-c context, so an application without Dino's user
+interface gets OMEMO by creating a Backend.
+
+Dino's OMEMO plugin creates the Backend and keeps its public fields,
+so its user interface works as before.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ libdino/meson.build                           | 18 +++++
+ libdino/src/plugins/omemo/backend.vala        | 70 +++++++++++++++++++
+ .../omemo/dtls_srtp_verification_draft.vala   |  0
+ .../omemo/file_transfer/file_decryptor.vala   |  0
+ .../omemo/file_transfer/file_encryptor.vala   |  1 -
+ .../src/plugins/omemo/jingle/jet_omemo.vala   |  0
+ .../plugins/omemo/jingle/jingle_helper.vala   |  0
+ .../src/plugins/omemo/logic/database.vala     |  0
+ .../src/plugins/omemo/logic/decrypt.vala      |  8 +--
+ .../src/plugins/omemo/logic/encrypt.vala      |  2 +-
+ .../src/plugins/omemo/logic/manager.vala      |  2 +-
+ .../plugins/omemo/logic/pre_key_store.vala    |  0
+ .../plugins/omemo/logic/session_store.vala    |  0
+ .../omemo/logic/signed_pre_key_store.vala     |  0
+ .../plugins/omemo/logic/trust_manager.vala    |  0
+ .../src/plugins/omemo/protocol/bundle.vala    |  8 +--
+ .../plugins/omemo/protocol/message_flag.vala  |  0
+ .../plugins/omemo/protocol/stream_module.vala |  6 +-
+ .../src/plugins/omemo/trust_level.vala        |  0
+ main/meson.build                              | 17 -----
+ main/src/plugins/omemo/plugin.vala            | 51 ++++----------
+ 21 files changed, 113 insertions(+), 70 deletions(-)
+ create mode 100644 libdino/src/plugins/omemo/backend.vala
+ rename {main => libdino}/src/plugins/omemo/dtls_srtp_verification_draft.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/file_transfer/file_decryptor.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/file_transfer/file_encryptor.vala (99%)
+ rename {main => libdino}/src/plugins/omemo/jingle/jet_omemo.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/jingle/jingle_helper.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/logic/database.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/logic/decrypt.vala (96%)
+ rename {main => libdino}/src/plugins/omemo/logic/encrypt.vala (98%)
+ rename {main => libdino}/src/plugins/omemo/logic/manager.vala (99%)
+ rename {main => libdino}/src/plugins/omemo/logic/pre_key_store.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/logic/session_store.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/logic/signed_pre_key_store.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/logic/trust_manager.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/protocol/bundle.vala (89%)
+ rename {main => libdino}/src/plugins/omemo/protocol/message_flag.vala (100%)
+ rename {main => libdino}/src/plugins/omemo/protocol/stream_module.vala (98%)
+ rename {main => libdino}/src/plugins/omemo/trust_level.vala (100%)
+
+diff --git a/libdino/meson.build b/libdino/meson.build
+index 825a2edb..82acf0e4 100644
+--- a/libdino/meson.build
++++ b/libdino/meson.build
+@@ -123,6 +123,24 @@ if get_option('omemo').allowed() and dep_libomemo_c.found()
+         'src/crypto/omemo/simple_ss.vala',
+         'src/crypto/omemo/store.vala',
+         'src/crypto/omemo/util.vala',
++        'src/plugins/omemo/backend.vala',
++        'src/plugins/omemo/dtls_srtp_verification_draft.vala',
++        'src/plugins/omemo/file_transfer/file_decryptor.vala',
++        'src/plugins/omemo/file_transfer/file_encryptor.vala',
++        'src/plugins/omemo/jingle/jet_omemo.vala',
++        'src/plugins/omemo/jingle/jingle_helper.vala',
++        'src/plugins/omemo/logic/database.vala',
++        'src/plugins/omemo/logic/decrypt.vala',
++        'src/plugins/omemo/logic/encrypt.vala',
++        'src/plugins/omemo/logic/manager.vala',
++        'src/plugins/omemo/logic/pre_key_store.vala',
++        'src/plugins/omemo/logic/session_store.vala',
++        'src/plugins/omemo/logic/signed_pre_key_store.vala',
++        'src/plugins/omemo/logic/trust_manager.vala',
++        'src/plugins/omemo/protocol/bundle.vala',
++        'src/plugins/omemo/protocol/message_flag.vala',
++        'src/plugins/omemo/protocol/stream_module.vala',
++        'src/plugins/omemo/trust_level.vala',
+     )
+ 
+     if crypto_backend == 'gnu'
+diff --git a/libdino/src/plugins/omemo/backend.vala b/libdino/src/plugins/omemo/backend.vala
+new file mode 100644
+index 00000000..2cd0bcb8
+--- /dev/null
++++ b/libdino/src/plugins/omemo/backend.vala
+@@ -0,0 +1,70 @@
++using Gee;
++using Dino.Crypto.Omemo;
++using Dino.Entities;
++
++namespace Dino.Plugins.Omemo {
++
++/**
++ * The part of OMEMO that needs no user interface: the key database, the
++ * stream modules of each account and the encryption of messages, files and
++ * Jingle file transfers.
++ */
++public class Backend : Object {
++    public const bool DEBUG = false;
++    private static Context? _context;
++    public static Context get_context() {
++        assert(_context != null);
++        return (!)_context;
++    }
++    public static bool ensure_context() {
++        lock(_context) {
++            try {
++                if (_context == null) {
++                    _context = new Context(DEBUG);
++                }
++                return true;
++            } catch (Error e) {
++                warning("Error initializing libomemo-c Context %s", e.message);
++                return false;
++            }
++        }
++    }
++
++    public Database db;
++    public TrustManager trust_manager;
++    public HashMap<Account, OmemoDecryptor> decryptors = new HashMap<Account, OmemoDecryptor>(Account.hash_func, Account.equals_func);
++    public HashMap<Account, OmemoEncryptor> encryptors = new HashMap<Account, OmemoEncryptor>(Account.hash_func, Account.equals_func);
++
++    public Backend(StreamInteractor stream_interactor, string db_path) {
++        ensure_context();
++        this.db = new Database(db_path);
++        this.trust_manager = new TrustManager(stream_interactor, this.db);
++
++        stream_interactor.module_manager.initialize_account_modules.connect((account, list) => {
++            Store store = get_context().create_store();
++            list.add(new StreamModule(store));
++            decryptors[account] = new OmemoDecryptor(account, stream_interactor, trust_manager, db, store);
++            list.add(decryptors[account]);
++            encryptors[account] = new OmemoEncryptor(account, trust_manager, store);
++            list.add(encryptors[account]);
++            list.add(new JetOmemo.Module());
++            list.add(new DtlsSrtpVerificationDraft.StreamModule());
++        });
++
++        stream_interactor.get_module(MessageProcessor.IDENTITY).received_pipeline.connect(new DecryptMessageListener(decryptors));
++        stream_interactor.get_module(FileManager.IDENTITY).add_file_decryptor(new OmemoFileDecryptor());
++        stream_interactor.get_module(FileManager.IDENTITY).add_file_encryptor(new OmemoFileEncryptor());
++        JingleFileHelperRegistry.instance.add_encryption_helper(Encryption.OMEMO, new JetOmemo.EncryptionHelper(stream_interactor));
++
++        Manager.start(stream_interactor, db, trust_manager, encryptors);
++    }
++
++    public bool has_new_devices(Account account, Xmpp.Jid jid) {
++        int identity_id = db.identity.get_id(account.id);
++        if (identity_id < 0) return false;
++
++        return db.identity_meta.get_new_devices(identity_id, jid.bare_jid.to_string()).count() > 0;
++    }
++}
++
++}
+diff --git a/main/src/plugins/omemo/dtls_srtp_verification_draft.vala b/libdino/src/plugins/omemo/dtls_srtp_verification_draft.vala
+similarity index 100%
+rename from main/src/plugins/omemo/dtls_srtp_verification_draft.vala
+rename to libdino/src/plugins/omemo/dtls_srtp_verification_draft.vala
+diff --git a/main/src/plugins/omemo/file_transfer/file_decryptor.vala b/libdino/src/plugins/omemo/file_transfer/file_decryptor.vala
+similarity index 100%
+rename from main/src/plugins/omemo/file_transfer/file_decryptor.vala
+rename to libdino/src/plugins/omemo/file_transfer/file_decryptor.vala
+diff --git a/main/src/plugins/omemo/file_transfer/file_encryptor.vala b/libdino/src/plugins/omemo/file_transfer/file_encryptor.vala
+similarity index 99%
+rename from main/src/plugins/omemo/file_transfer/file_encryptor.vala
+rename to libdino/src/plugins/omemo/file_transfer/file_encryptor.vala
+index 2472e9ff..c1bdfa42 100644
+--- a/main/src/plugins/omemo/file_transfer/file_encryptor.vala
++++ b/libdino/src/plugins/omemo/file_transfer/file_encryptor.vala
+@@ -1,5 +1,4 @@
+ using Gee;
+-using Gtk;
+ 
+ using Dino.Crypto;
+ using Dino.Entities;
+diff --git a/main/src/plugins/omemo/jingle/jet_omemo.vala b/libdino/src/plugins/omemo/jingle/jet_omemo.vala
+similarity index 100%
+rename from main/src/plugins/omemo/jingle/jet_omemo.vala
+rename to libdino/src/plugins/omemo/jingle/jet_omemo.vala
+diff --git a/main/src/plugins/omemo/jingle/jingle_helper.vala b/libdino/src/plugins/omemo/jingle/jingle_helper.vala
+similarity index 100%
+rename from main/src/plugins/omemo/jingle/jingle_helper.vala
+rename to libdino/src/plugins/omemo/jingle/jingle_helper.vala
+diff --git a/main/src/plugins/omemo/logic/database.vala b/libdino/src/plugins/omemo/logic/database.vala
+similarity index 100%
+rename from main/src/plugins/omemo/logic/database.vala
+rename to libdino/src/plugins/omemo/logic/database.vala
+diff --git a/main/src/plugins/omemo/logic/decrypt.vala b/libdino/src/plugins/omemo/logic/decrypt.vala
+similarity index 96%
+rename from main/src/plugins/omemo/logic/decrypt.vala
+rename to libdino/src/plugins/omemo/logic/decrypt.vala
+index 135ac42c..5236a94c 100644
+--- a/main/src/plugins/omemo/logic/decrypt.vala
++++ b/libdino/src/plugins/omemo/logic/decrypt.vala
+@@ -30,7 +30,7 @@ namespace Dino.Plugins.Omemo {
+             StanzaNode? encrypted_node = stanza.stanza.get_subnode("encrypted", NS_URI);
+             if (encrypted_node == null || MessageFlag.get_flag(stanza) != null || stanza.from == null) return false;
+ 
+-            if (!Plugin.ensure_context()) return false;
++            if (!Backend.ensure_context()) return false;
+             int identity_id = db.identity.get_id(conversation.account.id);
+ 
+             MessageFlag flag = new MessageFlag();
+@@ -93,7 +93,7 @@ namespace Dino.Plugins.Omemo {
+                     possible_jids.add(message.real_jid.bare_jid);
+                 } else if (data.is_prekey) {
+                     // pre key messages do store the identity key, so we can use that to find the real jid
+-                    PreKeyOmemoMessage msg = Plugin.get_context().deserialize_signal_pre_key_message(data.encrypted_key);
++                    PreKeyOmemoMessage msg = Backend.get_context().deserialize_signal_pre_key_message(data.encrypted_key);
+                     string identity_key = Base64.encode(msg.identity_key.serialize());
+                     foreach (Row row in db.identity_meta.get_with_device_id(identity_id, data.sid).with(db.identity_meta.identity_key_public_base64, "=", identity_key)) {
+                         try {
+@@ -126,7 +126,7 @@ namespace Dino.Plugins.Omemo {
+ 
+             if (data.is_prekey) {
+                 int identity_id = db.identity.get_id(account.id);
+-                PreKeyOmemoMessage msg = Plugin.get_context().deserialize_signal_pre_key_message(encrypted_key);
++                PreKeyOmemoMessage msg = Backend.get_context().deserialize_signal_pre_key_message(encrypted_key);
+                 string identity_key = Base64.encode(msg.identity_key.serialize());
+ 
+                 bool ok = update_db_for_prekey(identity_id, identity_key, from_jid, sid);
+@@ -138,7 +138,7 @@ namespace Dino.Plugins.Omemo {
+                 // TODO: Finish session
+             } else {
+                 debug("Continuing session for decryption with device from %s/%d", from_jid.to_string(), sid);
+-                OmemoMessage msg = Plugin.get_context().deserialize_signal_message(encrypted_key);
++                OmemoMessage msg = Backend.get_context().deserialize_signal_message(encrypted_key);
+                 SessionCipher cipher = store.create_session_cipher(address);
+                 key = cipher.decrypt_message(msg);
+             }
+diff --git a/main/src/plugins/omemo/logic/encrypt.vala b/libdino/src/plugins/omemo/logic/encrypt.vala
+similarity index 98%
+rename from main/src/plugins/omemo/logic/encrypt.vala
+rename to libdino/src/plugins/omemo/logic/encrypt.vala
+index 8994d00d..c0666b8a 100644
+--- a/main/src/plugins/omemo/logic/encrypt.vala
++++ b/libdino/src/plugins/omemo/logic/encrypt.vala
+@@ -48,7 +48,7 @@ namespace Dino.Plugins.Omemo {
+         public EncryptState encrypt(MessageStanza message, Jid self_jid, Gee.List<Jid> recipients, XmppStream stream) {
+ 
+             EncryptState status = new EncryptState();
+-            if (!Plugin.ensure_context()) return status;
++            if (!Backend.ensure_context()) return status;
+             if (message.to == null) return status;
+ 
+             try {
+diff --git a/main/src/plugins/omemo/logic/manager.vala b/libdino/src/plugins/omemo/logic/manager.vala
+similarity index 99%
+rename from main/src/plugins/omemo/logic/manager.vala
+rename to libdino/src/plugins/omemo/logic/manager.vala
+index 358db4e3..74b2545f 100644
+--- a/main/src/plugins/omemo/logic/manager.vala
++++ b/libdino/src/plugins/omemo/logic/manager.vala
+@@ -363,7 +363,7 @@ public class Manager : StreamInteractionModule, Object {
+             try {
+                 store.identity_key_store.local_registration_id = Random.int_range(1, int32.MAX);
+ 
+-                ECKeyPair key_pair = Plugin.get_context().generate_key_pair();
++                ECKeyPair key_pair = Backend.get_context().generate_key_pair();
+                 store.identity_key_store.identity_key_private = new Bytes(key_pair.private.serialize());
+                 store.identity_key_store.identity_key_public = new Bytes(key_pair.public.serialize());
+ 
+diff --git a/main/src/plugins/omemo/logic/pre_key_store.vala b/libdino/src/plugins/omemo/logic/pre_key_store.vala
+similarity index 100%
+rename from main/src/plugins/omemo/logic/pre_key_store.vala
+rename to libdino/src/plugins/omemo/logic/pre_key_store.vala
+diff --git a/main/src/plugins/omemo/logic/session_store.vala b/libdino/src/plugins/omemo/logic/session_store.vala
+similarity index 100%
+rename from main/src/plugins/omemo/logic/session_store.vala
+rename to libdino/src/plugins/omemo/logic/session_store.vala
+diff --git a/main/src/plugins/omemo/logic/signed_pre_key_store.vala b/libdino/src/plugins/omemo/logic/signed_pre_key_store.vala
+similarity index 100%
+rename from main/src/plugins/omemo/logic/signed_pre_key_store.vala
+rename to libdino/src/plugins/omemo/logic/signed_pre_key_store.vala
+diff --git a/main/src/plugins/omemo/logic/trust_manager.vala b/libdino/src/plugins/omemo/logic/trust_manager.vala
+similarity index 100%
+rename from main/src/plugins/omemo/logic/trust_manager.vala
+rename to libdino/src/plugins/omemo/logic/trust_manager.vala
+diff --git a/main/src/plugins/omemo/protocol/bundle.vala b/libdino/src/plugins/omemo/protocol/bundle.vala
+similarity index 89%
+rename from main/src/plugins/omemo/protocol/bundle.vala
+rename to libdino/src/plugins/omemo/protocol/bundle.vala
+index abd5269f..7b1b9082 100644
+--- a/main/src/plugins/omemo/protocol/bundle.vala
++++ b/libdino/src/plugins/omemo/protocol/bundle.vala
+@@ -9,7 +9,7 @@ public class Bundle {
+ 
+     public Bundle(StanzaNode? node) {
+         this.node = node;
+-        assert(Plugin.ensure_context());
++        assert(Backend.ensure_context());
+     }
+ 
+     public int32 signed_pre_key_id { get {
+@@ -24,7 +24,7 @@ public class Bundle {
+         string? key = ((!)node).get_deep_string_content("signedPreKeyPublic");
+         if (key == null) return null;
+         try {
+-            return Plugin.get_context().decode_public_key(Base64.decode((!)key));
++            return Backend.get_context().decode_public_key(Base64.decode((!)key));
+         } catch (Error e) {
+             return null;
+         }
+@@ -42,7 +42,7 @@ public class Bundle {
+         string? key = ((!)node).get_deep_string_content("identityKey");
+         if (key == null) return null;
+         try {
+-            return Plugin.get_context().decode_public_key(Base64.decode((!)key));
++            return Backend.get_context().decode_public_key(Base64.decode((!)key));
+         } catch (Error e) {
+             return null;
+         }
+@@ -81,7 +81,7 @@ public class Bundle {
+             string? key = node.get_string_content();
+             if (key == null) return null;
+             try {
+-                return Plugin.get_context().decode_public_key(Base64.decode((!)key));
++                return Backend.get_context().decode_public_key(Base64.decode((!)key));
+             } catch (Error e) {
+                 return null;
+             }
+diff --git a/main/src/plugins/omemo/protocol/message_flag.vala b/libdino/src/plugins/omemo/protocol/message_flag.vala
+similarity index 100%
+rename from main/src/plugins/omemo/protocol/message_flag.vala
+rename to libdino/src/plugins/omemo/protocol/message_flag.vala
+diff --git a/main/src/plugins/omemo/protocol/stream_module.vala b/libdino/src/plugins/omemo/protocol/stream_module.vala
+similarity index 98%
+rename from main/src/plugins/omemo/protocol/stream_module.vala
+rename to libdino/src/plugins/omemo/protocol/stream_module.vala
+index 3958bc23..af03b57a 100644
+--- a/main/src/plugins/omemo/protocol/stream_module.vala
++++ b/libdino/src/plugins/omemo/protocol/stream_module.vala
+@@ -217,7 +217,7 @@ public class StreamModule : XmppStreamModule {
+     }
+ 
+     private void on_self_bundle_result(XmppStream stream, Jid jid, string? id, StanzaNode? node) {
+-        if (!Plugin.ensure_context()) return;
++        if (!Backend.ensure_context()) return;
+         Map<int, ECPublicKey> keys = new HashMap<int, ECPublicKey>();
+         ECPublicKey? identity_key = null;
+         int32 signed_pre_key_id = -1;
+@@ -250,7 +250,7 @@ public class StreamModule : XmppStreamModule {
+             // Validate signedPreKeyRecord + ID
+             if (signed_pre_key == null || signed_pre_key_id == -1 || !store.contains_signed_pre_key(signed_pre_key_id) || store.load_signed_pre_key(signed_pre_key_id).key_pair.public.compare((!)signed_pre_key) != 0) {
+                 signed_pre_key_id = Random.int_range(1, int32.MAX); // TODO: No random, use ordered number
+-                signed_pre_key_record = Plugin.get_context().generate_signed_pre_key(identity_key_pair, signed_pre_key_id);
++                signed_pre_key_record = Backend.get_context().generate_signed_pre_key(identity_key_pair, signed_pre_key_id);
+                 store.store_signed_pre_key((!)signed_pre_key_record);
+                 changed = true;
+             } else {
+@@ -270,7 +270,7 @@ public class StreamModule : XmppStreamModule {
+             int new_keys = NUM_KEYS_TO_PUBLISH - pre_key_records.size;
+             if (new_keys > 0) {
+                 int32 next_id = Random.int_range(1, int32.MAX); // TODO: No random, use ordered number
+-                Set<PreKeyRecord> new_records = Plugin.get_context().generate_pre_keys((uint)next_id, (uint)new_keys);
++                Set<PreKeyRecord> new_records = Backend.get_context().generate_pre_keys((uint)next_id, (uint)new_keys);
+                 pre_key_records.add_all(new_records);
+                 foreach (PreKeyRecord record in new_records) {
+                     store.store_pre_key(record);
+diff --git a/main/src/plugins/omemo/trust_level.vala b/libdino/src/plugins/omemo/trust_level.vala
+similarity index 100%
+rename from main/src/plugins/omemo/trust_level.vala
+rename to libdino/src/plugins/omemo/trust_level.vala
+diff --git a/main/meson.build b/main/meson.build
+index e7eb5172..0501045b 100644
+--- a/main/meson.build
++++ b/main/meson.build
+@@ -202,24 +202,7 @@ if get_option('omemo').allowed() and dep_libomemo_c.found() and dep_libqrencode.
+         dep_libqrencode,
+     ]
+     sources += files(
+-        'src/plugins/omemo/dtls_srtp_verification_draft.vala',
+-        'src/plugins/omemo/file_transfer/file_decryptor.vala',
+-        'src/plugins/omemo/file_transfer/file_encryptor.vala',
+-        'src/plugins/omemo/jingle/jet_omemo.vala',
+-        'src/plugins/omemo/jingle/jingle_helper.vala',
+-        'src/plugins/omemo/logic/database.vala',
+-        'src/plugins/omemo/logic/decrypt.vala',
+-        'src/plugins/omemo/logic/encrypt.vala',
+-        'src/plugins/omemo/logic/manager.vala',
+-        'src/plugins/omemo/logic/pre_key_store.vala',
+-        'src/plugins/omemo/logic/session_store.vala',
+-        'src/plugins/omemo/logic/signed_pre_key_store.vala',
+-        'src/plugins/omemo/logic/trust_manager.vala',
+         'src/plugins/omemo/plugin.vala',
+-        'src/plugins/omemo/protocol/bundle.vala',
+-        'src/plugins/omemo/protocol/message_flag.vala',
+-        'src/plugins/omemo/protocol/stream_module.vala',
+-        'src/plugins/omemo/trust_level.vala',
+         'src/plugins/omemo/ui/bad_messages_populator.vala',
+         'src/plugins/omemo/ui/call_encryption_entry.vala',
+         'src/plugins/omemo/ui/contact_details_provider.vala',
+diff --git a/main/src/plugins/omemo/plugin.vala b/main/src/plugins/omemo/plugin.vala
+index 34528bde..a98a7e3e 100644
+--- a/main/src/plugins/omemo/plugin.vala
++++ b/main/src/plugins/omemo/plugin.vala
+@@ -6,44 +6,34 @@ using Omemo;
+ namespace Dino.Plugins.Omemo {
+ 
+ public class Plugin : RootInterface, Object {
+-    public const bool DEBUG = false;
+-    private static Context? _context;
+     public static Context get_context() {
+-        assert(_context != null);
+-        return (!)_context;
++        return Backend.get_context();
+     }
+     public static bool ensure_context() {
+-        lock(_context) {
+-            try {
+-                if (_context == null) {
+-                    _context = new Context(DEBUG);
+-                }
+-                return true;
+-            } catch (Error e) {
+-                warning("Error initializing libomemo-c Context %s", e.message);
+-                return false;
+-            }
+-        }
++        return Backend.ensure_context();
+     }
+ 
+     public Dino.Application app;
++    public Backend backend;
+     public Database db;
+     public EncryptionListEntry list_entry;
+     public ContactDetailsProvider contact_details_provider;
+     public DeviceNotificationPopulator device_notification_populator;
+     public OwnNotifications own_notifications;
+     public TrustManager trust_manager;
+-    public HashMap<Account, OmemoDecryptor> decryptors = new HashMap<Account, OmemoDecryptor>(Account.hash_func, Account.equals_func);
+-    public HashMap<Account, OmemoEncryptor> encryptors = new HashMap<Account, OmemoEncryptor>(Account.hash_func, Account.equals_func);
++    public HashMap<Account, OmemoDecryptor> decryptors;
++    public HashMap<Account, OmemoEncryptor> encryptors;
+ 
+     public void registered(Dino.Application app) {
+-        ensure_context();
+         this.app = app;
+-        this.db = new Database(Path.build_filename(Application.get_storage_dir(), "omemo.db"));
++        this.backend = new Backend(this.app.stream_interactor, Path.build_filename(Application.get_storage_dir(), "omemo.db"));
++        this.db = backend.db;
++        this.trust_manager = backend.trust_manager;
++        this.decryptors = backend.decryptors;
++        this.encryptors = backend.encryptors;
+         this.list_entry = new EncryptionListEntry(this);
+         this.contact_details_provider = new ContactDetailsProvider(this);
+         this.device_notification_populator = new DeviceNotificationPopulator(this, this.app.stream_interactor);
+-        this.trust_manager = new TrustManager(this.app.stream_interactor, this.db);
+ 
+         this.app.plugin_registry.register_encryption_list_entry(list_entry);
+         this.app.plugin_registry.register_encryption_preferences_entry(new OmemoPreferencesEntry(this));
+@@ -52,24 +42,10 @@ public class Plugin : RootInterface, Object {
+         this.app.plugin_registry.register_conversation_addition_populator(new BadMessagesPopulator(this.app.stream_interactor, this));
+         this.app.plugin_registry.register_call_entryption_entry(DtlsSrtpVerificationDraft.NS_URI, new CallEncryptionEntry(db));
+ 
++        // The backend added the OMEMO stream module to the account before
+         this.app.stream_interactor.module_manager.initialize_account_modules.connect((account, list) => {
+-            Store store = Plugin.get_context().create_store();
+-            list.add(new StreamModule(store));
+-            decryptors[account] = new OmemoDecryptor(account, app.stream_interactor, trust_manager, db, store);
+-            list.add(decryptors[account]);
+-            encryptors[account] = new OmemoEncryptor(account, trust_manager, store);
+-            list.add(encryptors[account]);
+-            list.add(new JetOmemo.Module());
+-            list.add(new DtlsSrtpVerificationDraft.StreamModule());
+             this.own_notifications = new OwnNotifications(this, this.app.stream_interactor, account);
+         });
+-
+-        app.stream_interactor.get_module(MessageProcessor.IDENTITY).received_pipeline.connect(new DecryptMessageListener(decryptors));
+-        app.stream_interactor.get_module(FileManager.IDENTITY).add_file_decryptor(new OmemoFileDecryptor());
+-        app.stream_interactor.get_module(FileManager.IDENTITY).add_file_encryptor(new OmemoFileEncryptor());
+-        JingleFileHelperRegistry.instance.add_encryption_helper(Encryption.OMEMO, new JetOmemo.EncryptionHelper(app.stream_interactor));
+-
+-        Manager.start(this.app.stream_interactor, db, trust_manager, encryptors);
+     }
+ 
+     public void shutdown() {
+@@ -77,10 +53,7 @@ public class Plugin : RootInterface, Object {
+     }
+ 
+     public bool has_new_devices(Account account, Xmpp.Jid jid) {
+-        int identity_id = db.identity.get_id(account.id);
+-        if (identity_id < 0) return false;
+-
+-        return db.identity_meta.get_new_devices(identity_id, jid.bare_jid.to_string()).count() > 0;
++        return backend.has_new_devices(account, jid);
+     }
+ }
+ 
+-- 
+2.55.0
+

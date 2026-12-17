@@ -1,5 +1,5 @@
 project(
-  'chatty', 'c', 'cpp',
+  'chatty', 'c', 'cpp', 'vala',
   version: '0.9.0.rc1',
   meson_version: '>= 1.4.0',
 )
@@ -123,6 +123,19 @@ libcmatrix_dep = dependency('libcmatrix',
     'build-examples=false',
     'gtk_doc=false',
   ])
+
+# libdino has no stable API and can't be used as is by other applications,
+# so a known good version is built into Chatty. Only the libraries are built.
+dino_proj = subproject('dino',
+  default_options: [
+    'default_library=static',
+    'gui=false',
+    'omemo=enabled',
+    'openpgp=disabled',
+    'rtp=disabled',
+  ])
+libdino_dep = dino_proj.get_variable('dep_dino')
+libxmpp_vala_dep = dino_proj.get_variable('dep_xmpp_vala')
 
 subdir('completion')
 subdir('data')
