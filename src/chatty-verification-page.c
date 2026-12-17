@@ -137,6 +137,7 @@ struct _ChattyVerificationPage
 
   gboolean         emoji_set;
   gboolean         emoji_shown;
+  gboolean         result_shown;
 };
 
 G_DEFINE_TYPE (ChattyVerificationPage, chatty_verification_page, GTK_TYPE_BOX)
@@ -230,6 +231,66 @@ verification_update_emoji (ChattyVerificationPage *self)
   g_free (decimal_str);
 }
 
+/* Tell how the verification ended, it's gone from the screen after that */
+static void
+verification_show_result (ChattyVerificationPage *self,
+                          CmEvent                *event)
+{
+  const char *title, *body, *code;
+  g_autofree char *other = NULL;
+  AdwDialog *dialog;
+  GtkWidget *window;
+
+  g_assert (CHATTY_IS_VERIFICATION_PAGE (self));
+
+  if (self->result_shown)
+    return;
+
+  self->result_shown = TRUE;
+  gtk_widget_set_visible (self->verification_dialog, FALSE);
+
+  window = gtk_widget_get_ancestor (GTK_WIDGET (self), GTK_TYPE_WINDOW);
+  if (!window)
+    return;
+
+  code = g_object_get_data (G_OBJECT (event), "cancel-code");
+
+  if (g_object_get_data (G_OBJECT (event), "completed")) {
+    title = _("Verification Complete");
+    body = _("The devices trust each other now.");
+  } else if (g_strcmp0 (code, "m.key_mismatch") == 0 ||
+             g_strcmp0 (code, "m.mismatched_sas") == 0 ||
+             g_strcmp0 (code, "m.mismatched_commitment") == 0 ||
+             g_strcmp0 (code, "m.user_mismatch") == 0) {
+    title = _("Verification Failed");
+    body = _("The keys or the emoji of the two devices didn't match. "
+             "The device was not verified.");
+  } else if (g_strcmp0 (code, "m.unknown_method") == 0) {
+    title = _("Verification Failed");
+    body = _("The other device asked for a way to verify that isn't supported.");
+  } else if (g_strcmp0 (code, "m.timeout") == 0) {
+    title = _("Verification Cancelled");
+    body = _("The verification took too long.");
+  } else if (g_strcmp0 (code, "m.accepted") == 0) {
+    title = _("Verification Cancelled");
+    body = _("The request was answered on another device.");
+  } else if (!code || g_strcmp0 (code, "m.user") == 0) {
+    title = _("Verification Cancelled");
+    body = _("The verification was cancelled on the other device.");
+  } else {
+    title = _("Verification Cancelled");
+    /* TRANSLATORS: %s is an error code like “m.unexpected_message” */
+    other = g_strdup_printf (_("The verification was cancelled (%s)."), code);
+    body = other;
+  }
+
+  dialog = adw_alert_dialog_new (title, body);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
+  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "close");
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
+  adw_dialog_present (dialog, window);
+}
+
 static void
 verification_item_updated_cb (ChattyVerificationPage *self)
 {
@@ -239,9 +300,14 @@ verification_item_updated_cb (ChattyVerificationPage *self)
 
   event = chatty_ma_key_chat_get_event (self->item);
 
+  /* The verification is over: the other side cancelled, we had to, or
+   * it's complete */
   if (g_object_get_data (G_OBJECT (event), "cancel") ||
+      g_object_get_data (G_OBJECT (event), "cancel-code") ||
       g_object_get_data (G_OBJECT (event), "completed")) {
     ChattyManager *manager;
+
+    verification_show_result (self, event);
 
     manager = chatty_manager_get_default ();
     g_signal_emit_by_name (manager, "chat-deleted", self->item);
@@ -473,6 +539,7 @@ chatty_verification_page_set_item (ChattyVerificationPage *self,
   if (self->item) {
     self->emoji_set = FALSE;
     self->emoji_shown = FALSE;
+    self->result_shown = FALSE;
     g_clear_object (&self->name_binding);
     chatty_avatar_set_item (CHATTY_AVATAR (self->user_avatar), NULL);
     g_clear_signal_handler (&self->update_handler, self->item);
