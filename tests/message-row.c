@@ -242,6 +242,15 @@ test_message_row_delete (void)
                               CHATTY_DIRECTION_OUT, CHATTY_STATUS_SENT);
   plain_row = g_object_ref_sink (chatty_message_row_new (plain, CHATTY_PROTOCOL_MMS_SMS, FALSE));
   g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (plain_row)->delete_button));
+
+  /* unless their chat says that they can, until they are deleted */
+  chatty_message_set_can_delete (plain, TRUE);
+  g_assert_true (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (plain_row)->delete_button));
+  g_signal_connect (plain_row, "delete-requested", G_CALLBACK (delete_requested_cb), &requested);
+  gtk_widget_activate_action (plain_row, "win.delete-message", NULL);
+  g_assert_true (requested == plain);
+  chatty_message_set_redacted (plain);
+  g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (plain_row)->delete_button));
   g_object_unref (plain_row);
 }
 

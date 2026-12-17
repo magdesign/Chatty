@@ -50,6 +50,7 @@ struct _ChattyMessage
 
   guint            encrypted : 1;
   guint            can_edit : 1;
+  guint            can_delete : 1;
   guint            edited : 1;
   guint            redacted : 1;
   /* Set if files are created with file path string */
@@ -421,6 +422,35 @@ chatty_message_set_can_edit (ChattyMessage *self,
     return;
 
   self->can_edit = !!can_edit;
+  g_signal_emit (self, signals[UPDATED], 0);
+}
+
+/**
+ * chatty_message_get_can_delete:
+ * @self: A #ChattyMessage
+ *
+ * Returns: %TRUE if the chat of the message said that it can
+ * be deleted with chatty_chat_delete_message_async().  Matrix
+ * messages tell with their event instead.
+ */
+gboolean
+chatty_message_get_can_delete (ChattyMessage *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MESSAGE (self), FALSE);
+
+  return self->can_delete;
+}
+
+void
+chatty_message_set_can_delete (ChattyMessage *self,
+                               gboolean       can_delete)
+{
+  g_return_if_fail (CHATTY_IS_MESSAGE (self));
+
+  if (self->can_delete == !!can_delete)
+    return;
+
+  self->can_delete = !!can_delete;
   g_signal_emit (self, signals[UPDATED], 0);
 }
 

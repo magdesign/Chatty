@@ -293,13 +293,17 @@ chatty_message_row_delete_message (GtkWidget  *widget,
   g_signal_emit (self, signals[DELETE_REQUESTED], 0, self->message);
 }
 
-/* Only own, sent, Matrix messages that aren't deleted yet can be deleted */
+/* Own, sent, Matrix messages that aren't deleted yet can be deleted,
+ * and the messages their chat said so about */
 static gboolean
 message_row_can_delete (ChattyMessageRow *self)
 {
   CmEvent *event;
 
   g_assert (CHATTY_IS_MESSAGE_ROW (self));
+
+  if (chatty_message_get_can_delete (self->message))
+    return !chatty_message_is_redacted (self->message);
 
   event = chatty_message_get_cm_event (self->message);
 
