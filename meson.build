@@ -116,13 +116,15 @@ configure_file(
 libebook_dep = dependency('libebook-contacts-1.2')
 libm_dep = cc.find_library('m')
 
-libcmatrix_dep = dependency('libcmatrix',
-  version: '>= 0.0.2',
-  fallback: ['libcmatrix', 'libcmatrix_dep'],
+# Key verification needs fixes libcmatrix 0.1.0 doesn't have, see
+# subprojects/libcmatrix.wrap. Until they are in a release, the patched
+# version is built into Chatty even if the system has a libcmatrix.
+libcmatrix_proj = subproject('libcmatrix',
   default_options: [
     'build-examples=false',
     'gtk_doc=false',
   ])
+libcmatrix_dep = libcmatrix_proj.get_variable('libcmatrix_dep')
 
 # libdino has no stable API and can't be used as is by other applications,
 # so a known good version is built into Chatty. Only the libraries are built.
