@@ -56,8 +56,6 @@ src/dialogs/chatty-new-muc-dialog.c
 src/dialogs/chatty-new-muc-dialog.h
 src/dialogs/chatty-ma-account-details.c
 src/dialogs/chatty-ma-account-details.h
-src/dialogs/chatty-pp-account-details.c
-src/dialogs/chatty-pp-account-details.h
 src/dialogs/chatty-settings-dialog.c
 src/dialogs/chatty-settings-dialog.h
 src/main.c
@@ -86,7 +84,6 @@ src/ui/chatty-fp-row.ui
 src/ui/chatty-list-row.ui
 src/ui/chatty-ma-account-details.ui
 src/ui/chatty-ma-user-row.ui
-src/ui/chatty-pp-account-details.ui
 src/ui/chatty-progress-button.ui
 src/ui/chatty-settings-dialog.ui
 src/ui/chatty-side-bar.ui

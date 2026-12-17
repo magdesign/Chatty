@@ -29,7 +29,6 @@
     <file preprocess="xml-stripblanks">ui/chatty-mm-chat-info.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-info-dialog.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-ma-account-details.ui</file>
-    <file preprocess="xml-stripblanks">ui/chatty-pp-account-details.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-settings-dialog.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-dialog-new-chat.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-dialog-join-muc.ui</file>

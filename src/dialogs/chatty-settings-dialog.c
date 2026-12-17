@@ -37,13 +37,11 @@
 #include "chatty-mm-account.h"
 #include "chatty-mm-account-private.h"
 #include "chatty-manager.h"
-#include "chatty-purple.h"
 #include "chatty-fp-row.h"
 #include "chatty-avatar.h"
 #include "chatty-settings.h"
 #include "chatty-phone-utils.h"
 #include "chatty-ma-account-details.h"
-#include "chatty-pp-account-details.h"
 #include "chatty-settings-dialog.h"
 #include "chatty-log.h"
 #include "chatty-pgp.h"
@@ -85,11 +83,8 @@ struct _ChattySettingsDialog
   GtkWidget      *add_account_row;
   GtkWidget      *pgp_settings_row;
 
-  GtkWidget      *enable_purple_row;
-  GtkWidget      *enable_purple_switch;
 
   GtkWidget      *account_details_stack;
-  GtkWidget      *pp_account_details;
   GtkWidget      *ma_account_details;
 
   GtkWidget      *protocol_list_group;
@@ -97,8 +92,6 @@ struct _ChattySettingsDialog
   GtkWidget      *xmpp_radio_button;
   GtkWidget      *matrix_row;
   GtkWidget      *matrix_radio_button;
-  GtkWidget      *telegram_row;
-  GtkWidget      *telegram_radio_button;
   GtkWidget      *new_account_settings_list;
   GtkWidget      *new_account_id_entry;
   GtkWidget      *new_password_entry_row;
@@ -113,9 +106,6 @@ struct _ChattySettingsDialog
   GtkWidget      *mms_proxy_entry;
 
   GtkWidget      *send_receipts_switch;
-  GtkWidget      *message_archive_switch;
-  GtkWidget      *message_carbons_row;
-  GtkWidget      *message_carbons_switch;
   GtkWidget      *typing_notification_switch;
   GtkWidget      *strip_url_tracking_id_switch;
   GtkWidget      *render_attachments_switch;
@@ -123,7 +113,6 @@ struct _ChattySettingsDialog
   GtkWidget      *convert_smileys_switch;
   GtkWidget      *return_sends_switch;
 
-  GtkWidget      *purple_settings_row;
 
   GtkWidget      *matrix_homeserver_entry_row;
 
@@ -335,64 +324,23 @@ chatty_settings_save_matrix (ChattySettingsDialog *self,
 static void
 chatty_settings_add_clicked_cb (ChattySettingsDialog *self)
 {
-  ChattyManager *manager;
-  g_autoptr (ChattyAccount) account = NULL;
   const char *user_id, *password;
-  gboolean is_matrix, is_telegram;
 
   g_assert (CHATTY_IS_SETTINGS_DIALOG (self));
 
-  manager  = chatty_manager_get_default ();
   user_id  = gtk_editable_get_text (GTK_EDITABLE (self->new_account_id_entry));
   password = gtk_editable_get_text (GTK_EDITABLE (self->new_password_entry_row));
 
-  is_matrix = gtk_check_button_get_active (GTK_CHECK_BUTTON (self->matrix_radio_button));
-  is_telegram = gtk_check_button_get_active (GTK_CHECK_BUTTON (self->telegram_radio_button));
-
-  if (is_matrix)
+  if (gtk_check_button_get_active (GTK_CHECK_BUTTON (self->matrix_radio_button))) {
     settings_check_librem_one (self);
-
-  if (is_matrix) {
     chatty_settings_save_matrix (self, user_id, password);
-    return;
   }
-
-#ifdef PURPLE_ENABLED
-  if (is_telegram) {
-    account = (ChattyAccount *)chatty_pp_account_new (CHATTY_PROTOCOL_TELEGRAM, user_id, NULL, FALSE);
-  } else {/* XMPP */
-    gboolean has_encryption;
-
-    has_encryption = chatty_purple_has_encryption (chatty_purple_get_default ());
-    account = (ChattyAccount *)chatty_pp_account_new (CHATTY_PROTOCOL_XMPP,
-                                                      user_id, NULL, has_encryption);
-  }
-#endif
-
-  g_return_if_fail (account);
-
-  if (password)
-    {
-      chatty_account_set_password (CHATTY_ACCOUNT (account), password);
-
-      if (!is_telegram)
-        chatty_account_set_remember_password (CHATTY_ACCOUNT (account), TRUE);
-    }
-
-  chatty_account_save (CHATTY_ACCOUNT (account));
-
-  if (!chatty_manager_get_disable_auto_login (manager))
-    chatty_account_set_enabled (CHATTY_ACCOUNT (account), TRUE);
-
-  gtk_widget_set_visible (self->add_button, FALSE);
-  gtk_widget_set_visible (self->back_button, FALSE);
-  gtk_stack_set_visible_child_name (GTK_STACK (self->main_stack), "main-settings");
 }
 
 static void
-pp_account_save_cb (GObject      *object,
-                    GAsyncResult *result,
-                    gpointer      user_data)
+settings_account_save_cb (GObject      *object,
+                          GAsyncResult *result,
+                          gpointer      user_data)
 {
   g_autoptr(ChattySettingsDialog) self = user_data;
 
@@ -417,12 +365,9 @@ chatty_settings_save_clicked_cb (ChattySettingsDialog *self)
   g_object_set (self->matrix_spinner, "spinning", TRUE, NULL);
   gtk_widget_set_sensitive (self->account_details_stack, FALSE);
 
-  if (gtk_stack_get_visible_child (stack) == self->pp_account_details)
-    chatty_pp_account_save_async (CHATTY_PP_ACCOUNT_DETAILS (self->pp_account_details),
-                                  pp_account_save_cb, g_object_ref (self));
-  else if (gtk_stack_get_visible_child (stack) == self->ma_account_details)
+  if (gtk_stack_get_visible_child (stack) == self->ma_account_details)
     chatty_ma_account_details_save_async (CHATTY_MA_ACCOUNT_DETAILS (self->ma_account_details),
-                                          pp_account_save_cb, g_object_ref (self));
+                                          settings_account_save_cb, g_object_ref (self));
 }
 
 static void
@@ -997,15 +942,6 @@ pgp_settings_row_activated_cb (ChattySettingsDialog *self)
 }
 
 static void
-purple_settings_row_activated_cb (ChattySettingsDialog *self)
-{
-  g_assert (CHATTY_IS_SETTINGS_DIALOG (self));
-  gtk_widget_set_visible (self->back_button, TRUE);
-
-  gtk_stack_set_visible_child_name (GTK_STACK (self->main_stack), "purple-settings-view");
-}
-
-static void
 settings_phone_number_entry_changed_cb (ChattySettingsDialog *self,
                                         GtkEntry             *number_entry)
 {
@@ -1090,25 +1026,6 @@ settings_homeserver_entry_row_changed (ChattySettingsDialog *self,
 }
 
 static void
-settings_dialog_purple_changed_cb (ChattySettingsDialog *self)
-{
-#ifdef PURPLE_ENABLED
-  ChattyPurple *purple;
-  AdwActionRow *row;
-  gboolean active;
-
-  g_assert (CHATTY_IS_SETTINGS_DIALOG (self));
-
-  row = ADW_ACTION_ROW (self->enable_purple_row);
-  purple = chatty_purple_get_default ();
-  active = gtk_switch_get_active (GTK_SWITCH (self->enable_purple_switch));
-
-  if (!active && chatty_purple_is_loaded (purple))
-    adw_action_row_set_subtitle (row, _("Restart Chatty to disable Purple"));
-#endif
-}
-
-static void
 settings_dialog_page_changed_cb (ChattySettingsDialog *self)
 {
   const char *name;
@@ -1119,8 +1036,6 @@ settings_dialog_page_changed_cb (ChattySettingsDialog *self)
 
   if (g_strcmp0 (name, "message-settings-view") == 0)
     adw_dialog_set_title (ADW_DIALOG (self), _("SMS/MMS"));
-  else if (g_strcmp0 (name, "purple-settings-view") == 0)
-    adw_dialog_set_title (ADW_DIALOG (self), _("Purple"));
   else if (g_strcmp0 (name, "add-account-view") == 0)
     adw_dialog_set_title (ADW_DIALOG (self), _("New Account"));
   else if (g_strcmp0 (name, "blocked-list-view") == 0)
@@ -1149,13 +1064,6 @@ settings_update_new_account_view (ChattySettingsDialog *self)
   gtk_widget_set_visible (self->back_button, TRUE);
 
   gtk_widget_set_visible (self->matrix_row, TRUE);
-
-#ifdef PURPLE_ENABLED
-  /* if (purple_find_prpl ("prpl-matrix")) */
-  /*   gtk_widget_set_visible (self->matrix_row, TRUE); */
-
-  gtk_widget_set_visible (self->telegram_row, purple_find_prpl ("prpl-telegram") != NULL);
-#endif
 
   adw_preferences_group_set_title (ADW_PREFERENCES_GROUP (self->protocol_list_group),
                                    _("Protocol"));
@@ -1267,13 +1175,7 @@ account_list_row_activated_cb (ChattySettingsDialog *self,
       if (CHATTY_IS_MA_ACCOUNT (self->selected_account)) {
         chatty_ma_account_details_set_item (CHATTY_MA_ACCOUNT_DETAILS (self->ma_account_details),
                                             self->selected_account);
-        chatty_pp_account_details_set_item (CHATTY_PP_ACCOUNT_DETAILS (self->pp_account_details), NULL);
         gtk_stack_set_visible_child (GTK_STACK (self->account_details_stack), self->ma_account_details);
-      } else {
-        chatty_pp_account_details_set_item (CHATTY_PP_ACCOUNT_DETAILS (self->pp_account_details),
-                                            self->selected_account);
-        chatty_ma_account_details_set_item (CHATTY_MA_ACCOUNT_DETAILS (self->ma_account_details), NULL);
-        gtk_stack_set_visible_child (GTK_STACK (self->account_details_stack), self->pp_account_details);
       }
 
       chatty_settings_dialog_update_status (row);
@@ -1363,14 +1265,9 @@ settings_new_detail_changed_cb (ChattySettingsDialog *self)
   }
 
   if (gtk_check_button_get_active (GTK_CHECK_BUTTON (self->matrix_radio_button)))
-    protocol = CHATTY_PROTOCOL_MATRIX;
-  else if (gtk_check_button_get_active (GTK_CHECK_BUTTON (self->telegram_radio_button)))
-    protocol = CHATTY_PROTOCOL_TELEGRAM;
+    protocol = CHATTY_PROTOCOL_MATRIX | CHATTY_PROTOCOL_EMAIL;
   else
     protocol = CHATTY_PROTOCOL_XMPP;
-
-  if (gtk_check_button_get_active (GTK_CHECK_BUTTON (self->matrix_radio_button)))
-    protocol = CHATTY_PROTOCOL_MATRIX | CHATTY_PROTOCOL_EMAIL;
 
   valid_protocol = chatty_utils_username_is_valid (id, protocol);
   valid = valid && valid_protocol;
@@ -1392,9 +1289,7 @@ settings_new_detail_changed_cb (ChattySettingsDialog *self)
     settings_homeserver_entry_row_changed (self, ADW_ENTRY_ROW (self->matrix_homeserver_entry_row));
   }
 
-  /* Allow empty passwords for telegram accounts */
-  if (protocol != CHATTY_PROTOCOL_TELEGRAM)
-    valid = valid && password && *password;
+  valid = valid && password && *password;
 
   /* Don’t allow adding if an account with same id exists */
   if (valid &&
@@ -1420,9 +1315,6 @@ settings_protocol_changed_cb (ChattySettingsDialog *self,
     gtk_entry_set_placeholder_text (GTK_ENTRY (self->new_account_id_entry),
                                     /* TRANSLATORS: Only translate 'or' */
                                     _("@user:matrix.org or user@example.com"));
-  else /* Telegram */
-    gtk_entry_set_placeholder_text (GTK_ENTRY (self->new_account_id_entry),
-                                    "+1123456789");
 
   /* Force re-check if id is valid */
   settings_new_detail_changed_cb (self);
@@ -1607,18 +1499,8 @@ chatty_settings_dialog_constructed (GObject *object)
   settings = chatty_settings_get_default ();
   self->settings = g_object_ref (settings);
 
-  g_object_bind_property (settings, "message-carbons",
-                          self->message_carbons_switch, "active",
-                          G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
-  g_object_bind_property (settings, "purple-enabled",
-                          self->enable_purple_switch, "active",
-                          G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
-
   g_object_bind_property (settings, "send-receipts",
                           self->send_receipts_switch, "active",
-                          G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
-  g_object_bind_property (settings, "mam-enabled",
-                          self->message_archive_switch, "active",
                           G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
   g_object_bind_property (settings, "send-typing",
                           self->typing_notification_switch, "active",
@@ -1689,12 +1571,9 @@ chatty_settings_dialog_class_init (ChattySettingsDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, accounts_list_box);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, add_account_row);
 
-  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, enable_purple_row);
-  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, enable_purple_switch);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, pgp_settings_row);
 
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, account_details_stack);
-  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, pp_account_details);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, ma_account_details);
 
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, protocol_list_group);
@@ -1702,8 +1581,6 @@ chatty_settings_dialog_class_init (ChattySettingsDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, xmpp_radio_button);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, matrix_row);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, matrix_radio_button);
-  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, telegram_row);
-  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, telegram_radio_button);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, new_account_settings_list);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, new_account_id_entry);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, new_password_entry_row);
@@ -1723,9 +1600,6 @@ chatty_settings_dialog_class_init (ChattySettingsDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, mms_proxy_entry);
 
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, send_receipts_switch);
-  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, message_archive_switch);
-  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, message_carbons_row);
-  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, message_carbons_switch);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, typing_notification_switch);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, strip_url_tracking_id_switch);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, render_attachments_switch);
@@ -1733,7 +1607,6 @@ chatty_settings_dialog_class_init (ChattySettingsDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, convert_smileys_switch);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, return_sends_switch);
 
-  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, purple_settings_row);
 
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, matrix_homeserver_entry_row);
 
@@ -1743,7 +1616,6 @@ chatty_settings_dialog_class_init (ChattySettingsDialogClass *klass)
   gtk_widget_class_bind_template_callback (widget_class, settings_delete_account_clicked_cb);
   gtk_widget_class_bind_template_callback (widget_class, sms_mms_settings_row_activated_cb);
   gtk_widget_class_bind_template_callback (widget_class, pgp_settings_row_activated_cb);
-  gtk_widget_class_bind_template_callback (widget_class, purple_settings_row_activated_cb);
   gtk_widget_class_bind_template_callback (widget_class, settings_phone_number_entry_changed_cb);
   gtk_widget_class_bind_template_callback (widget_class, mms_carrier_settings_cancel_button_clicked_cb);
   gtk_widget_class_bind_template_callback (widget_class, mms_carrier_settings_apply_button_clicked_cb);
@@ -1761,7 +1633,6 @@ chatty_settings_dialog_class_init (ChattySettingsDialogClass *klass)
   gtk_widget_class_bind_template_callback (widget_class, settings_protocol_changed_cb);
   gtk_widget_class_bind_template_callback (widget_class, settings_homeserver_entry_row_changed);
 
-  gtk_widget_class_bind_template_callback (widget_class, settings_dialog_purple_changed_cb);
   gtk_widget_class_bind_template_callback (widget_class, settings_dialog_page_changed_cb);
   gtk_widget_class_bind_template_callback (widget_class, chatty_settings_window_hidden_cb);
 }
@@ -1770,38 +1641,12 @@ static void
 chatty_settings_dialog_init (ChattySettingsDialog *self)
 {
   ChattyManager *manager;
-  gboolean show_account_box = FALSE;
 
   manager = chatty_manager_get_default ();
   self->mm_account = (ChattyMmAccount *)chatty_manager_get_mm_account (manager);
 
   gtk_widget_init_template (GTK_WIDGET (self));
   settings_dialog_page_changed_cb (self);
-
-#ifdef PURPLE_ENABLED
-  {
-    ChattyPurple *purple;
-
-    purple = chatty_purple_get_default ();
-    gtk_widget_set_visible (self->purple_settings_row, TRUE);
-    gtk_widget_set_visible (self->message_carbons_row,
-                            chatty_purple_has_carbon_plugin (purple));
-    g_object_bind_property (purple, "enabled",
-                            self->xmpp_radio_button, "visible",
-                            G_BINDING_SYNC_CREATE);
-    g_object_bind_property (purple, "enabled",
-                            self->accounts_list_box, "visible",
-                            G_BINDING_SYNC_CREATE);
-    if (chatty_purple_is_loaded (purple))
-      show_account_box = TRUE;
-  }
-#else
-  gtk_widget_set_visible (self->xmpp_radio_button, FALSE);
-#endif
-
-  show_account_box = TRUE;
-
-  gtk_widget_set_visible (self->accounts_list_box, show_account_box);
 
   g_signal_connect_object (chatty_mm_account_get_blocked_chat_list (self->mm_account),
                            "items-changed",

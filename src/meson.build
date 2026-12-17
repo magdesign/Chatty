@@ -23,7 +23,6 @@ libsrc += [
   'dialogs/chatty-mm-chat-info.c',
   'dialogs/chatty-new-chat-dialog.c',
   'dialogs/chatty-new-muc-dialog.c',
-  'dialogs/chatty-pp-account-details.c',
   'dialogs/chatty-settings-dialog.c',
   'dialogs/chatty-wrong-pw-dialog.c',
   'users/chatty-account.c',
@@ -82,12 +81,6 @@ ui_files = files(
   'ui/chatty-settings-dialog.ui',
   'ui/chatty-window.ui',
 )
-
-if purple_dep.found()
-  ui_files += files([
-   'ui/chatty-pp-account-details.ui',
-  ])
-endif
 
 chatty_sources += [
   'main.c',
