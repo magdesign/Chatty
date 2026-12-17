@@ -53,6 +53,14 @@ public class Account : Object {
     /** The open conversations, items are #ChattyDinoConversation */
     public GLib.ListStore conversations { get; private set; default = new GLib.ListStore(typeof(Conversation)); }
 
+    /**
+     * Emitted when @jid asks to see when the user is online, which is
+     * what adding somebody as contact does. Answer with
+     * answer_contact_request(). Unanswered requests come again when the
+     * account connects the next time.
+     */
+    public signal void contact_request(string jid);
+
     internal Account(Client client, Dino.Entities.Account dino) {
         this.client = client;
         this.dino = dino;
@@ -244,6 +252,54 @@ public class Account : Object {
         string? handle = (name != null && name.strip().length > 0) ? name.strip() : null;
         client.stream_interactor.get_module(Dino.RosterManager.IDENTITY).add_jid(dino, parsed, handle);
         client.stream_interactor.get_module(Dino.PresenceManager.IDENTITY).request_subscription(dino, parsed);
+    }
+
+    /**
+     * Remove @jid from the contact list of the account. The contact and the
+     * user no longer see when the other one is online.
+     */
+    public void remove_contact(string jid) throws Error {
+        Xmpp.Jid parsed;
+
+        try {
+            parsed = Xmpp.Jid.from_string(jid).bare_jid;
+        } catch (Xmpp.InvalidJidError e) {
+            throw new IOError.INVALID_ARGUMENT("“%s” isn't a valid XMPP address: %s", jid, e.message);
+        }
+        if (state != AccountState.CONNECTED) {
+            throw new IOError.NOT_CONNECTED("The account %s isn't connected", this.jid);
+        }
+
+        client.stream_interactor.get_module(Dino.RosterManager.IDENTITY).remove_jid(dino, parsed);
+    }
+
+    /**
+     * Accept or deny the contact request of @jid. Accepting lets @jid see
+     * when the user is online and asks for the same in return.
+     */
+    public void answer_contact_request(string jid, bool accept) throws Error {
+        Xmpp.Jid parsed;
+
+        try {
+            parsed = Xmpp.Jid.from_string(jid).bare_jid;
+        } catch (Xmpp.InvalidJidError e) {
+            throw new IOError.INVALID_ARGUMENT("“%s” isn't a valid XMPP address: %s", jid, e.message);
+        }
+        if (state != AccountState.CONNECTED) {
+            throw new IOError.NOT_CONNECTED("The account %s isn't connected", this.jid);
+        }
+
+        var presence_manager = client.stream_interactor.get_module(Dino.PresenceManager.IDENTITY);
+        if (!presence_manager.exists_subscription_request(dino, parsed)) {
+            throw new IOError.NOT_FOUND("There's no contact request of %s", parsed.to_string());
+        }
+
+        if (accept) {
+            presence_manager.approve_subscription(dino, parsed);
+            presence_manager.request_subscription(dino, parsed);
+        } else {
+            presence_manager.deny_subscription(dino, parsed);
+        }
     }
 
     /**

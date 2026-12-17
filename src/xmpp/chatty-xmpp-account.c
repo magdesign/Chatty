@@ -12,6 +12,7 @@
 #endif
 
 #include <glib/gi18n.h>
+#include <adwaita.h>
 
 #include "chatty-manager.h"
 #include "chatty-utils.h"
@@ -89,6 +90,74 @@ xmpp_account_conversations_changed_cb (ChattyXmppAccount *self,
 
   g_list_store_splice (self->chat_list, position, removed,
                        items ? items->pdata : NULL, added);
+}
+
+static void
+xmpp_account_contact_request_response_cb (AdwAlertDialog *dialog,
+                                          const char     *response,
+                                          gpointer        user_data)
+{
+  ChattyXmppAccount *self = user_data;
+  g_autoptr(GError) error = NULL;
+  const char *username;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  /* Closing the dialog leaves the request for later */
+  if (g_strcmp0 (response, "accept") != 0 && g_strcmp0 (response, "deny") != 0)
+    return;
+
+  username = g_object_get_data (G_OBJECT (dialog), "username");
+  chatty_dino_account_answer_contact_request (self->dino_account, username,
+                                              g_strcmp0 (response, "accept") == 0,
+                                              &error);
+  if (error)
+    g_warning ("Failed to answer contact request: %s", error->message);
+}
+
+static void
+xmpp_account_contact_request_cb (ChattyXmppAccount *self,
+                                 const char        *username)
+{
+  AdwDialog *dialog;
+  GtkWindow *window;
+  GApplication *app;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+  g_assert (username && *username);
+
+  app = g_application_get_default ();
+  window = GTK_IS_APPLICATION (app) ? gtk_application_get_active_window (GTK_APPLICATION (app)) : NULL;
+
+  /* Without a window to ask in, the server asks again on the next login */
+  if (!window)
+    return;
+
+  CHATTY_DEBUG (username, "Contact request from");
+
+  dialog = adw_alert_dialog_new (_("Contact Request"), NULL);
+  adw_alert_dialog_format_body (ADW_ALERT_DIALOG (dialog),
+                                /* TRANSLATORS: The first %s is the XMPP address of somebody else,
+                                 * the second %s is the address of the user's account */
+                                _("%s wants to add you (%s) as contact. "
+                                  "Contacts can see when you are online."),
+                                username, self->username);
+  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
+                                  "later", _("_Later"),
+                                  "deny", _("_Deny"),
+                                  "accept", _("_Accept"),
+                                  NULL);
+  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "deny", ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "accept", ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "later");
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "later");
+
+  g_object_set_data_full (G_OBJECT (dialog), "username", g_strdup (username), g_free);
+  g_signal_connect_object (dialog, "response",
+                           G_CALLBACK (xmpp_account_contact_request_response_cb),
+                           self, 0);
+
+  adw_dialog_present (dialog, GTK_WIDGET (window));
 }
 
 static void
@@ -544,6 +613,9 @@ chatty_xmpp_account_new (ChattyDinoAccount *dino_account)
                            self, G_CONNECT_SWAPPED);
   g_signal_connect_object (dino_account, "notify::enabled",
                            G_CALLBACK (xmpp_account_enabled_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (dino_account, "contact-request",
+                           G_CALLBACK (xmpp_account_contact_request_cb),
                            self, G_CONNECT_SWAPPED);
   g_signal_connect_object (dino_account, "notify::alias",
                            G_CALLBACK (xmpp_account_alias_changed_cb),

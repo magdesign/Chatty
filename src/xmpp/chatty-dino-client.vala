@@ -107,6 +107,11 @@ public class Client : Object {
         roster_manager.removed_roster_item.connect((dino_account, jid, item) => on_name_changed(dino_account, jid));
         stream_interactor.get_module(Dino.MucManager.IDENTITY).room_info_updated.connect(on_name_changed);
 
+        stream_interactor.get_module(Dino.PresenceManager.IDENTITY).received_subscription_request.connect((jid, dino_account) => {
+            Account? account = find_account(dino_account);
+            if (account != null) account.contact_request(jid.bare_jid.to_string());
+        });
+
         notifier = new Notifier(this);
         stream_interactor.get_module(Dino.NotificationEvents.IDENTITY).register_notification_provider.begin(notifier);
 

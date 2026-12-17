@@ -94,6 +94,7 @@ src/ui/help-overlay.ui
 src/xmpp/chatty-dino-account.vala
 src/xmpp/chatty-dino-conversation.vala
 src/xmpp/chatty-dino-secrets.vala
+src/xmpp/chatty-xmpp-account.c
 src/users/chatty-account.c
 src/users/chatty-account.h
 src/users/chatty-contact-private.h

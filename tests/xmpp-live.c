@@ -355,6 +355,23 @@ file_is_complete (gpointer user_data)
   return chatty_dino_message_get_file_state (user_data) == CHATTY_DINO_FILE_STATE_COMPLETE;
 }
 
+static void
+contact_request_cb (ChattyDinoAccount  *account,
+                    const char         *jid,
+                    char              **requester)
+{
+  g_free (*requester);
+  *requester = g_strdup (jid);
+}
+
+static gboolean
+has_string (gpointer user_data)
+{
+  char **string = user_data;
+
+  return *string != NULL;
+}
+
 static gboolean
 conversation_is_read (gpointer user_data)
 {
@@ -447,6 +464,13 @@ test_xmpp_live_chat (void)
    * middle of that waits for a session that's never reported and is only
    * sent after the next reconnect.  Nobody types that fast, but we do. */
   wait_seconds (3);
+
+  /* They may be contacts from an earlier run, start as strangers */
+  chatty_dino_account_remove_contact (alice, user_b, &error);
+  g_assert_no_error (error);
+  chatty_dino_account_remove_contact (bob, user_a, &error);
+  g_assert_no_error (error);
+  wait_seconds (1);
 
   alice_chat = chatty_dino_account_start_chat (alice, "not a jid@@", &error);
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
@@ -595,6 +619,28 @@ test_xmpp_live_chat (void)
     }
 
     chatty_dino_conversation_close (chat);
+  }
+
+  /* Bob adds Alice as contact, she gets asked and accepts */
+  {
+    g_autofree char *requester = NULL;
+    gulong id;
+
+    id = g_signal_connect (alice, "contact-request", G_CALLBACK (contact_request_cb), &requester);
+
+    chatty_dino_account_add_contact (bob, user_a, "Alice", &error);
+    g_assert_no_error (error);
+    wait_until (has_string, &requester, "contact request");
+    g_assert_cmpstr (requester, ==, user_b);
+    g_signal_handler_disconnect (alice, id);
+
+    chatty_dino_account_answer_contact_request (alice, user_b, TRUE, &error);
+    g_assert_no_error (error);
+
+    /* It's answered, so there's nothing to answer anymore */
+    chatty_dino_account_answer_contact_request (alice, user_b, TRUE, &error);
+    g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+    g_clear_error (&error);
   }
 
   /* A message the server can't deliver fails, and we get to know why */
