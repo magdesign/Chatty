@@ -1,0 +1,42 @@
+From 04a8def629207108643201994ea0875a92b667b1 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Thu, 17 Dec 2026 23:26:41 +0200
+Subject: [PATCH] libdino: Keep the reason a file couldn't be sent
+
+The reason was only logged. Keep it in the FileTransfer so user
+interfaces can tell why sending failed.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ libdino/src/entity/file_transfer.vala | 2 ++
+ libdino/src/service/file_manager.vala | 1 +
+ 2 files changed, 3 insertions(+)
+
+diff --git a/libdino/src/entity/file_transfer.vala b/libdino/src/entity/file_transfer.vala
+index 53eea0a9..c2c04e32 100644
+--- a/libdino/src/entity/file_transfer.vala
++++ b/libdino/src/entity/file_transfer.vala
+@@ -56,6 +56,8 @@ public class FileTransfer : Object {
+     public int provider { get; set; }
+     public string info { get; set; }
+     public Cancellable cancellable { get; default=new Cancellable(); }
++    // Why sending failed, set before the state changes to FAILED. Not stored.
++    public string? error_text = null;
+ 
+     // This value is not persisted
+     public int64 transferred_bytes { get; set; }
+diff --git a/libdino/src/service/file_manager.vala b/libdino/src/service/file_manager.vala
+index 2ab8df49..66643d93 100644
+--- a/libdino/src/service/file_manager.vala
++++ b/libdino/src/service/file_manager.vala
+@@ -170,6 +170,7 @@ public class FileManager : StreamInteractionModule, Object {
+ 
+         } catch (Error e) {
+             warning("Send file error: %s", e.message);
++            file_transfer.error_text = e.message;
+             file_transfer.state = FileTransfer.State.FAILED;
+         }
+     }
+-- 
+2.55.0
+

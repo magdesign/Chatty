@@ -13,4 +13,5 @@ diff_files =
   dino/0005-libdino-Allow-keeping-account-passwords-out-of-the-d.patch,
   dino/0006-meson-Tell-users-of-libdino-where-its-vapi-files-are.patch,
   dino/0007-xmpp-vala-Handle-a-missing-displayed-synchronization.patch,
-  dino/0008-libdino-Tell-more-about-failed-HTTP-uploads.patch
+  dino/0008-libdino-Tell-more-about-failed-HTTP-uploads.patch,
+  dino/0009-libdino-Keep-the-reason-a-file-couldn-t-be-sent.patch
