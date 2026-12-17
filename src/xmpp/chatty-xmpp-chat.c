@@ -1015,6 +1015,9 @@ chatty_xmpp_chat_new (ChattyAccount          *account,
   g_signal_connect_object (conversation, "notify::encrypted",
                            G_CALLBACK (xmpp_chat_encrypted_changed_cb),
                            self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (conversation, "notify::can-encrypt",
+                           G_CALLBACK (xmpp_chat_encrypted_changed_cb),
+                           self, G_CONNECT_SWAPPED);
   g_signal_connect_object (conversation, "notify::name",
                            G_CALLBACK (xmpp_chat_name_changed_cb),
                            self, G_CONNECT_SWAPPED);

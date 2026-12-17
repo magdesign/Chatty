@@ -349,8 +349,10 @@ public class Account : Object {
     }
 
     /**
-     * Join the group chat @room_jid, creating it if it doesn't exist and the
-     * server allows that. @nick defaults to the user name of the account.
+     * Join the group chat @room_jid. If it doesn't exist and the server
+     * allows that, it's created as private group chat: one that can be
+     * joined by invitation only and can be encrypted. @nick defaults to the
+     * user name of the account.
      */
     public async Conversation join_room(string room_jid, string? nick, string? password) throws Error {
         Xmpp.Jid parsed;
@@ -371,7 +373,28 @@ public class Account : Object {
         string? password_ = (password != null && password.length > 0) ? password : null;
 
         var muc_manager = client.stream_interactor.get_module(Dino.MucManager.IDENTITY);
-        Xmpp.Xep.Muc.JoinResult? result = yield muc_manager.join(dino, parsed, nick_, password_);
+        Xmpp.Xep.Muc.JoinResult? result;
+        bool created = false;
+
+        if ((yield muc_manager.probe_muc(dino, parsed)) == Dino.MucManager.ProbeMucResult.MUC_NOT_EXISTS) {
+            /* A group chat that was just created lets nobody else in until
+             * it's set up. Make it a private one: for invited members only,
+             * who see the addresses of each other. That's what OMEMO needs. */
+            string own_nick = nick_ ?? (dino.localpart ?? dino.domainpart);
+            result = yield muc_manager.create_muc(dino, parsed, own_nick, true, null);
+
+            if (result == null) {
+                /* We may be in the group chat we failed to set up */
+                muc_manager.part(dino, parsed);
+                throw new IOError.FAILED(_("The group chat couldn't be created"));
+            }
+
+            /* What libdino knows about the group chat is from before it was set up */
+            yield client.stream_interactor.get_module(Dino.EntityInfo.IDENTITY).get_info_result(dino, parsed);
+            created = true;
+        } else {
+            result = yield muc_manager.join(dino, parsed, nick_, password_);
+        }
 
         if (result == null) {
             throw new IOError.NOT_CONNECTED("The account %s isn't connected", this.jid);
@@ -405,6 +428,8 @@ public class Account : Object {
         if (conversation == null) {
             throw new IOError.FAILED(_("Joining the group chat failed"));
         }
+        /* libdino took it for a public group chat when it opened the conversation */
+        if (created) conversation.encrypted = true;
         return conversation;
     }
 

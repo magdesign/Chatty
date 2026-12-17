@@ -245,7 +245,11 @@ public class Client : Object {
 
         for (uint i = 0; i < account.conversations.get_n_items(); i++) {
             var conversation = (Conversation) account.conversations.get_item(i);
-            if (conversation.dino.counterpart.equals_bare(jid)) conversation.notify_property("name");
+            if (conversation.dino.counterpart.equals_bare(jid)) {
+                conversation.notify_property("name");
+                /* Whether a group chat can be encrypted depends on how it's set up */
+                if (conversation.is_groupchat) conversation.notify_property("can-encrypt");
+            }
         }
     }
 
