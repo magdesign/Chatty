@@ -2,7 +2,10 @@
 
 This is the projects of the "Chats" application:
 A simple to use messaging app for 1:1 communication and small groups supporting
-SMS/MMS using [ModemManager] and [mmsd-tng] and matrix via [libcmatrix]
+SMS/MMS using [ModemManager] and [mmsd-tng], matrix via [libcmatrix] and XMPP
+via [libdino].
+
+XMPP chats are end-to-end encrypted with OMEMO by default.
 
 ## Build and install
 
@@ -59,13 +62,14 @@ CHATTY_GDB=1 build/run -vv
 
 Chatty stores data in the following locations:
 - `~/.purple` - chat history
-- `~/.purple/chatty/db/chatty-history.db` - XMPP, SMS and MMS chat history
+- `~/.purple/chatty/db/chatty-history.db` - SMS and MMS chat history
 - `~/.purple/chatty/db/matrix.db` - Matrix chat history and related data
 - `~/.local/share/chatty/` - Downloaded files and avatars are stored here
+- `~/.local/share/chatty/xmpp/` - XMPP accounts, chat history and OMEMO keys
 - `~/.cache/chatty` - Cached data and temporary files are stored here
 
-Also, Matrix account secrets are stored with `libsecret`, those details can
-be retrieved using `GNOME Passwords`.
+Also, Matrix account secrets and XMPP passwords are stored with `libsecret`,
+those details can be retrieved using `GNOME Passwords`.
 
 To backup, simply copy all of these locations. To restore, place all of the
 contents back in those respective folders.
@@ -126,3 +130,4 @@ gsettings set sm.puri.Chatty experimental-features true
 [ModemManager]: https://modemmanager.org/
 [mmsd-tng]: https://gitlab.com/kop316/mmsd
 [libcmatrix]: https://gitlab.gnome.org/guidog/libcmatrix
+[libdino]: https://github.com/dino/dino
