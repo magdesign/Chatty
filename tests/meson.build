@@ -22,6 +22,8 @@ test_items = [
   'mm-account',
   'sms-uri',
   'pgp',
+  # Skipped unless XMPP test accounts are configured, see the file
+  'xmpp-live',
 ]
 
 foreach item: test_items
