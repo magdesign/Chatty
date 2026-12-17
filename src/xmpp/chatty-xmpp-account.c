@@ -42,6 +42,9 @@ struct _ChattyXmppAccount
   /* Has the picture of the account */
   ChattyXmppBuddy   *avatar_buddy;
 
+  /* Whether the user was asked about the password that's wrong now */
+  gboolean           password_asked;
+
   /* OMEMO fingerprints: of this device and of the account's other ones */
   GtkStringObject   *device_fp;
   GListStore        *fp_list;
@@ -316,6 +319,119 @@ xmpp_account_invitation_cb (ChattyXmppAccount *self,
   g_object_set_data_full (G_OBJECT (dialog), "room", g_strdup (room), g_free);
   g_signal_connect_object (dialog, "response",
                            G_CALLBACK (xmpp_account_invitation_response_cb),
+                           self, 0);
+
+  adw_dialog_present (dialog, GTK_WIDGET (window));
+}
+
+static void
+xmpp_account_new_password_cb (GObject      *object,
+                              GAsyncResult *result,
+                              gpointer      user_data)
+{
+  ChattyXmppAccount *self = CHATTY_XMPP_ACCOUNT (object);
+  g_autoptr(GError) error = NULL;
+
+  /* If it's wrong again, the account says so again */
+  if (!chatty_xmpp_account_set_password_finish (self, result, &error))
+    g_warning ("Failed to save the password of %s: %s", self->username, error->message);
+}
+
+static void
+xmpp_account_password_response_cb (AdwAlertDialog *dialog,
+                                   const char     *response,
+                                   gpointer        user_data)
+{
+  ChattyXmppAccount *self = user_data;
+  GtkEditable *entry;
+  const char *password;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  if (g_strcmp0 (response, "login") != 0)
+    return;
+
+  entry = g_object_get_data (G_OBJECT (dialog), "entry");
+  password = gtk_editable_get_text (entry);
+
+  if (!password || !*password)
+    return;
+
+  /* Ask again if this one is wrong as well */
+  self->password_asked = FALSE;
+  chatty_xmpp_account_set_password_async (self, password,
+                                          xmpp_account_new_password_cb, NULL);
+}
+
+static void
+xmpp_account_password_entry_changed_cb (AdwAlertDialog *dialog,
+                                        GtkEditable    *entry)
+{
+  const char *password;
+
+  g_assert (ADW_IS_ALERT_DIALOG (dialog));
+
+  password = gtk_editable_get_text (entry);
+  adw_alert_dialog_set_response_enabled (dialog, "login", password && *password);
+}
+
+/* The server refused the password: it was changed elsewhere, or it's gone
+ * from the keyring.  Ask for it once, the account details have it as well. */
+static void
+xmpp_account_error_changed_cb (ChattyXmppAccount *self)
+{
+  GtkWidget *entry;
+  AdwDialog *dialog;
+  GtkWindow *window;
+  GApplication *app;
+
+  g_assert (CHATTY_IS_XMPP_ACCOUNT (self));
+
+  if (chatty_dino_account_get_error (self->dino_account) != CHATTY_DINO_ACCOUNT_ERROR_AUTHENTICATION) {
+    if (chatty_dino_account_get_error (self->dino_account) == CHATTY_DINO_ACCOUNT_ERROR_NONE &&
+        chatty_dino_account_get_state (self->dino_account) == CHATTY_DINO_ACCOUNT_STATE_CONNECTED)
+      self->password_asked = FALSE;
+    return;
+  }
+
+  if (self->password_asked || !chatty_dino_account_get_enabled (self->dino_account))
+    return;
+
+  app = g_application_get_default ();
+  window = GTK_IS_APPLICATION (app) ? gtk_application_get_active_window (GTK_APPLICATION (app)) : NULL;
+
+  if (!window)
+    return;
+
+  self->password_asked = TRUE;
+
+  dialog = adw_alert_dialog_new (_("Wrong Password"), NULL);
+  adw_alert_dialog_format_body (ADW_ALERT_DIALOG (dialog),
+                                /* TRANSLATORS: %s is the address of an XMPP account */
+                                _("The password of %s wasn't accepted. "
+                                  "Enter the password of the account to log in."),
+                                self->username);
+  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
+                                  "cancel", _("_Cancel"),
+                                  "login", _("_Log In"),
+                                  NULL);
+  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog), "login", ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_response_enabled (ADW_ALERT_DIALOG (dialog), "login", FALSE);
+  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "login");
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
+
+  entry = gtk_password_entry_new ();
+  gtk_password_entry_set_show_peek_icon (GTK_PASSWORD_ENTRY (entry), TRUE);
+  g_object_set (entry, "activates-default", TRUE, NULL);
+  adw_alert_dialog_set_extra_child (ADW_ALERT_DIALOG (dialog), entry);
+  adw_dialog_set_focus (dialog, entry);
+
+  g_object_set_data (G_OBJECT (dialog), "entry", entry);
+  g_signal_connect_object (entry, "changed",
+                           G_CALLBACK (xmpp_account_password_entry_changed_cb),
+                           dialog, G_CONNECT_SWAPPED);
+  g_signal_connect_object (dialog, "response",
+                           G_CALLBACK (xmpp_account_password_response_cb),
                            self, 0);
 
   adw_dialog_present (dialog, GTK_WIDGET (window));
@@ -850,6 +966,12 @@ chatty_xmpp_account_new (ChattyDinoAccount *dino_account)
                            self, G_CONNECT_SWAPPED);
   g_signal_connect_object (dino_account, "notify::enabled",
                            G_CALLBACK (xmpp_account_enabled_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (dino_account, "notify::error",
+                           G_CALLBACK (xmpp_account_error_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (dino_account, "notify::state",
+                           G_CALLBACK (xmpp_account_error_changed_cb),
                            self, G_CONNECT_SWAPPED);
   g_signal_connect_object (dino_account, "invitation",
                            G_CALLBACK (xmpp_account_invitation_cb),
