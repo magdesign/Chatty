@@ -27,7 +27,6 @@
 #include "chatty-chat.h"
 #include "chatty-history.h"
 #include "chatty-matrix.h"
-#include "chatty-purple.h"
 #include "chatty-manager.h"
 #include "chatty-log.h"
 
@@ -54,9 +53,6 @@ struct _ChattyManager
   GtkSortListModel    *sorted_chat_list;
 
   ChattyMatrix    *matrix;
-#ifdef PURPLE_ENABLED
-  ChattyPurple    *purple;
-#endif
   /* We have exactly one MM account */
   ChattyMmAccount *mm_account;
 
@@ -111,12 +107,6 @@ manager_filter_chat_item (ChattyItem *item)
   /* We always show SMS/MMS chats regardless of the modem status */
   if (protocol & (CHATTY_PROTOCOL_MMS_SMS | CHATTY_PROTOCOL_MMS))
     return TRUE;
-
-#ifdef PURPLE_ENABLED
-  if (CHATTY_IS_PP_CHAT (item) &&
-      !chatty_pp_chat_get_auto_join (CHATTY_PP_CHAT (item)))
-    return FALSE;
-#endif
 
   if (CHATTY_IS_CHAT (item)) {
     ChattyAccount *account;
@@ -353,22 +343,6 @@ chatty_manager_load (ChattyManager *self)
 
   self->has_loaded = TRUE;
 
-#ifdef PURPLE_ENABLED
-  if (!self->purple) {
-    self->purple = chatty_purple_get_default ();
-    manager_add_to_flat_model (self->accounts,
-                               chatty_purple_get_accounts (self->purple));
-    manager_add_to_flat_model (self->chat_list,
-                               chatty_purple_get_chat_list (self->purple));
-    manager_add_to_flat_model (self->contact_list,
-                               chatty_purple_get_chat_list (self->purple));
-    manager_add_to_flat_model (self->contact_list,
-                               chatty_purple_get_user_list (self->purple));
-    chatty_purple_set_history_db (self->purple, self->history);
-    chatty_purple_load (self->purple, self->disable_auto_login);
-  }
-#endif
-
   chatty_mm_account_set_history_db (self->mm_account,
                                     chatty_manager_get_history (self));
   manager_add_to_flat_model (self->chat_list,
@@ -452,11 +426,6 @@ chatty_manager_get_active_protocols (ChattyManager *self)
   if (chatty_account_get_status (CHATTY_ACCOUNT (self->mm_account)) == CHATTY_CONNECTED)
     protocols = protocols | CHATTY_PROTOCOL_MMS_SMS;
 
-#ifdef PURPLE_ENABLED
-  if (self->purple)
-    protocols |= chatty_purple_get_protocols (self->purple);
-#endif
-
   return protocols;
 }
 
@@ -490,10 +459,6 @@ manager_delete_account_cb (GObject      *object,
 
   if (CHATTY_IS_MA_ACCOUNT (account))
     success = chatty_matrix_delete_account_finish (self->matrix, result, &error);
-#ifdef PURPLE_ENABLED
-  else if (CHATTY_IS_PP_ACCOUNT (account))
-    success = chatty_purple_delete_account_finish (self->purple, result, &error);
-#endif
 
   if (error)
     g_task_return_error (task, error);
@@ -520,12 +485,6 @@ chatty_manager_delete_account_async (ChattyManager       *self,
     chatty_matrix_delete_account_async (self->matrix, account, cancellable,
                                         manager_delete_account_cb,
                                         g_steal_pointer (&task));
-#ifdef PURPLE_ENABLED
-  else if (CHATTY_IS_PP_ACCOUNT (account))
-    chatty_purple_delete_account_async (self->purple, account, cancellable,
-                                        manager_delete_account_cb,
-                                        g_steal_pointer (&task));
-#endif
   else
     g_return_if_reached ();
 }
@@ -622,11 +581,7 @@ chatty_manager_find_account_with_name (ChattyManager  *self,
   if (protocol & CHATTY_PROTOCOL_MATRIX)
     return chatty_matrix_find_account_with_name (self->matrix, account_id);
 
-#ifdef PURPLE_ENABLED
-  return chatty_purple_find_account_with_name (self->purple, protocol, account_id);
-#else
   return NULL;
-#endif
 }
 
 ChattyChat *
@@ -640,12 +595,6 @@ chatty_manager_find_chat_with_name (ChattyManager  *self,
 
   if (protocol & (CHATTY_PROTOCOL_MMS | CHATTY_PROTOCOL_MMS_SMS))
     return chatty_mm_account_find_chat (self->mm_account, chat_id);
-
-#ifdef PURPLE_ENABLED
-  if (protocol & (CHATTY_PROTOCOL_XMPP | CHATTY_PROTOCOL_TELEGRAM))
-    return chatty_purple_find_chat_with_name (chatty_purple_get_default (),
-                                              protocol, account_id, chat_id);
-#endif
 
   if (protocol == CHATTY_PROTOCOL_MATRIX)
     return chatty_matrix_find_chat_with_name (self->matrix, protocol, account_id, chat_id);
