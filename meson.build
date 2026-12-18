@@ -135,6 +135,8 @@ dino_proj = subproject('dino',
     'omemo=enabled',
     'openpgp=disabled',
     'rtp=disabled',
+    'voice-processing=disabled',
+    'plugin-notification-sound=disabled',
   ])
 libdino_dep = dino_proj.get_variable('dep_dino')
 libxmpp_vala_dep = dino_proj.get_variable('dep_xmpp_vala')
