@@ -70,6 +70,10 @@ sudo dnf -y install 'pkgconfig(gee-0.8)' 'pkgconfig(glycin-2)' \
      'pkgconfig(gnutls)' 'pkgconfig(icu-uc)' 'pkgconfig(libomemo-c)' \
      'pkgconfig(libsrtp2)' 'pkgconfig(nice)' 'pkgconfig(libsecret-1)' \
      'pkgconfig(camel-1.2)'
+# libomemo-c wants to be linked with protobuf-c, but Fedora 45 has the
+# link for the linker only in a package that pulls in an old protobuf,
+# which libphonenumber can't be built with
+sudo ln -s libprotobuf-c.so.1 /usr/lib64/libprotobuf-c.so
 
 git clone https://github.com/magdesign/Chatty
 cd Chatty
