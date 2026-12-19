@@ -32,6 +32,9 @@ ChattyFile       *chatty_file_new_full           (const char          *file_name
                                                   gsize                width,
                                                   gsize                height,
                                                   gsize                duration);
+ChattyFile       *chatty_file_new_for_voice      (const char          *path,
+                                                  gsize                duration,
+                                                  GArray              *waveform);
 const char       *chatty_file_get_name           (ChattyFile          *self);
 const char       *chatty_file_get_url            (ChattyFile          *self);
 const char       *chatty_file_get_path           (ChattyFile          *self);
@@ -50,6 +53,7 @@ GInputStream     *chatty_file_get_stream_finish  (ChattyFile          *self,
 gsize             chatty_file_get_width          (ChattyFile          *self);
 gsize             chatty_file_get_height         (ChattyFile          *self);
 gsize             chatty_file_get_duration       (ChattyFile          *self);
+GArray           *chatty_file_get_waveform       (ChattyFile          *self);
 
 
 G_END_DECLS

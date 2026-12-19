@@ -21,6 +21,7 @@ test_items = [
   'settings',
   'mm-account',
   'sms-uri',
+  'voice-recorder',
   'pgp',
   # Skipped unless XMPP test accounts are configured, see the file
   'xmpp-live',

@@ -38,6 +38,7 @@
 #include "chatty-history.h"
 #include "chatty-utils.h"
 #include "chatty-clock.h"
+#include "chatty-voice-recorder.h"
 #include "chatty-log.h"
 
 /**
@@ -409,6 +410,8 @@ chatty_application_startup (GApplication *application)
   db_path =  g_build_filename (purple_dir, "chatty", "db", NULL);
   chatty_history_open (chatty_manager_get_history (self->manager),
                        db_path, "chatty-history.db");
+
+  chatty_voice_recorder_clean_up ();
 
   self->settings = chatty_settings_get_default ();
   g_signal_connect_object (self->manager, "open-chat",

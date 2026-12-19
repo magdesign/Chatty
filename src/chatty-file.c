@@ -47,6 +47,8 @@ struct _ChattyFile
   gsize               height;
   /* for audio and video files */
   gsize               duration;
+  /* for voice messages, see chatty_file_new_for_voice() */
+  GArray             *waveform;
 
   ChattyFileStatus    status;
 };
@@ -71,6 +73,7 @@ chatty_file_finalize (GObject *object)
 
   g_clear_pointer (&self->file_name, g_free);
   g_clear_pointer (&self->mime_type, g_free);
+  g_clear_pointer (&self->waveform, g_array_unref);
   g_clear_pointer (&self->path, g_free);
   g_clear_pointer (&self->url, g_free);
 
@@ -182,6 +185,32 @@ chatty_file_new_full (const char *file_name,
   self->height = height;
   self->width = width;
   self->size = size;
+
+  return self;
+}
+
+/**
+ * chatty_file_new_for_voice:
+ * @path: The path of a recording
+ * @duration: Its length in milliseconds
+ * @waveform: (nullable): The loudness over time, #guint16 from 0 to 1024
+ *
+ * Returns: (transfer full) (nullable): A file for a voice message
+ */
+ChattyFile *
+chatty_file_new_for_voice (const char *path,
+                           gsize       duration,
+                           GArray     *waveform)
+{
+  ChattyFile *self;
+
+  self = chatty_file_new_for_path (path);
+  if (!self)
+    return NULL;
+
+  self->duration = duration;
+  if (waveform)
+    self->waveform = g_array_ref (waveform);
 
   return self;
 }
@@ -376,4 +405,18 @@ chatty_file_get_duration (ChattyFile *self)
   g_return_val_if_fail (CHATTY_IS_FILE (self), 0);
 
   return self->duration;
+}
+
+/**
+ * chatty_file_get_waveform:
+ *
+ * Returns: (transfer none) (nullable): The loudness of a voice message over
+ *   time, if it was recorded here
+ */
+GArray *
+chatty_file_get_waveform (ChattyFile *self)
+{
+  g_return_val_if_fail (CHATTY_IS_FILE (self), NULL);
+
+  return self->waveform;
 }

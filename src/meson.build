@@ -61,6 +61,7 @@ libsrc += [
   'chatty-side-bar.c',
   'chatty-utils.c',
   'chatty-verification-page.c',
+  'chatty-voice-recorder.c',
   'chatty-window.c',
   version_h,
 ]

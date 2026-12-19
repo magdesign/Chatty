@@ -37,6 +37,7 @@ src/chatty-settings.h
 src/chatty-verification-page.c
 src/chatty-utils.c
 src/chatty-utils.h
+src/chatty-voice-recorder.c
 src/chatty-window.c
 src/chatty-window.h
 src/dialogs/chatty-info-dialog.c

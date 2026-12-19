@@ -39,6 +39,8 @@ Build-Depends:
  at-spi2-core <!nocheck>,
  dbus-x11 <!nocheck>,
  gnupg <!nocheck>,
+ gstreamer1.0-plugins-base <!nocheck>,
+ gstreamer1.0-plugins-good <!nocheck>,
  xvfb <!nocheck>,
  xauth <!nocheck>,
 Standards-Version: 4.2.1
@@ -52,6 +54,9 @@ Depends:
  ${shlibs:Depends},
 Recommends:
  gnupg,
+# to record voice messages
+ gstreamer1.0-plugins-base,
+ gstreamer1.0-plugins-good,
  mmsd-tng,
  libgdk-pixbuf2.0-bin,
 Suggests:
