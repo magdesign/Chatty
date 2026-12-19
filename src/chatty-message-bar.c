@@ -32,10 +32,12 @@
 #include "chatty-history.h"
 #include "chatty-log.h"
 #include "chatty-ma-chat.h"
+#include "chatty-file.h"
 #include "chatty-message.h"
 #include "chatty-mm-chat.h"
 #include "chatty-xmpp-chat.h"
 #include "chatty-settings.h"
+#include "chatty-voice-recorder.h"
 
 struct _ChattyMessageBar
 {
@@ -48,10 +50,20 @@ struct _ChattyMessageBar
   GtkWidget     *scrolled_window;
   GtkWidget     *message_input;
   GtkWidget     *send_message_button;
+  GtkWidget     *record_button;
+  GtkWidget     *input_box;
+
+  GtkWidget     *voice_box;
+  GtkWidget     *voice_icon;
+  GtkWidget     *voice_time;
+  GtkWidget     *voice_level;
+  GtkWidget     *send_voice_button;
   GtkSourceBuffer *message_buffer;
 
   ChattyHistory *history;
   ChattyChat    *chat;
+  ChattyVoiceRecorder *recorder;
+  gboolean       send_when_finished;
   guint          save_timeout_id;
   gboolean       draft_is_loading;
   gboolean       is_self_change;
@@ -62,6 +74,14 @@ struct _ChattyMessageBar
 
 
 #define SAVE_TIMEOUT      300 /* milliseconds */
+/* A double tap on the record button must not send what it recorded */
+#define SHORTEST_VOICE    500 /* milliseconds */
+
+typedef struct {
+  ChattyMessageBar    *bar;
+  ChattyMessage       *message;
+  ChattyVoiceRecorder *recorder;
+} SendVoiceData;
 
 G_DEFINE_TYPE (ChattyMessageBar, chatty_message_bar, GTK_TYPE_BOX)
 
@@ -83,6 +103,272 @@ static const char *emoticons[][2] = {
   {"FROSTY", "⛄"},
 };
 
+static void message_bar_send_voice (ChattyMessageBar *self);
+
+static void
+send_voice_data_free (SendVoiceData *data)
+{
+  g_object_unref (data->bar);
+  g_object_unref (data->message);
+  g_object_unref (data->recorder);
+  g_free (data);
+}
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (SendVoiceData, send_voice_data_free)
+
+static void
+message_bar_show_error (ChattyMessageBar *self,
+                        const char       *title,
+                        const char       *text)
+{
+  AdwDialog *dialog;
+
+  dialog = adw_alert_dialog_new (title, text);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
+  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "close");
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
+  adw_dialog_present (dialog, GTK_WIDGET (self));
+}
+
+static gboolean
+message_bar_is_connected (ChattyMessageBar *self)
+{
+  ChattyAccount *account;
+
+  account = self->chat ? chatty_chat_get_account (self->chat) : NULL;
+
+  return account && chatty_account_get_status (account) == CHATTY_CONNECTED;
+}
+
+/* There is either something to send, or the offer to record something */
+static void
+message_bar_update_buttons (ChattyMessageBar *self)
+{
+  gboolean has_files, has_text;
+
+  has_files = gtk_revealer_get_reveal_child (GTK_REVEALER (self->attachment_revealer));
+  has_text = gtk_text_buffer_get_char_count (GTK_TEXT_BUFFER (self->message_buffer)) > 0;
+
+  gtk_widget_set_visible (self->send_message_button, has_files || has_text);
+  gtk_widget_set_visible (self->record_button, !has_files && !has_text &&
+                          (CHATTY_IS_XMPP_CHAT (self->chat) || CHATTY_IS_MA_CHAT (self->chat)));
+}
+
+static void
+message_bar_update_voice (ChattyMessageBar *self)
+{
+  g_autofree char *time = NULL;
+  gboolean recording;
+  guint duration;
+
+  gtk_widget_set_visible (self->input_box, !self->recorder);
+  gtk_widget_set_visible (self->voice_box, !!self->recorder);
+
+  if (!self->recorder)
+    return;
+
+  recording = chatty_voice_recorder_is_recording (self->recorder);
+  duration = chatty_voice_recorder_get_duration (self->recorder);
+  time = g_strdup_printf ("%u:%02u", duration / 60000, duration / 1000 % 60);
+
+  gtk_label_set_text (GTK_LABEL (self->voice_time), time);
+  gtk_level_bar_set_value (GTK_LEVEL_BAR (self->voice_level),
+                           chatty_voice_recorder_get_level (self->recorder));
+  if (recording)
+    gtk_widget_add_css_class (self->voice_icon, "error");
+  else
+    gtk_widget_remove_css_class (self->voice_icon, "error");
+  gtk_widget_set_sensitive (self->send_voice_button,
+                            !self->send_when_finished &&
+                            duration >= SHORTEST_VOICE &&
+                            message_bar_is_connected (self));
+}
+
+static void
+message_bar_drop_recorder (ChattyMessageBar *self,
+                           gboolean          discard)
+{
+  g_autoptr(ChattyVoiceRecorder) recorder = g_steal_pointer (&self->recorder);
+
+  self->send_when_finished = FALSE;
+  if (!recorder)
+    return;
+
+  g_signal_handlers_disconnect_by_data (recorder, self);
+  if (discard)
+    chatty_voice_recorder_discard (recorder);
+}
+
+static void
+message_bar_voice_finished_cb (ChattyMessageBar *self)
+{
+  if (self->send_when_finished)
+    message_bar_send_voice (self);
+  else
+    message_bar_update_voice (self);
+}
+
+static void
+message_bar_voice_failed_cb (ChattyMessageBar *self,
+                             const GError     *error)
+{
+  message_bar_drop_recorder (self, TRUE);
+  message_bar_update_voice (self);
+  message_bar_show_error (self, _("Recording Failed"), error->message);
+}
+
+static void
+message_bar_take_recorder (ChattyMessageBar    *self,
+                           ChattyVoiceRecorder *recorder)
+{
+  g_assert (!self->recorder);
+
+  self->recorder = recorder;
+  g_signal_connect_object (recorder, "progress",
+                           G_CALLBACK (message_bar_update_voice),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (recorder, "finished",
+                           G_CALLBACK (message_bar_voice_finished_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (recorder, "failed",
+                           G_CALLBACK (message_bar_voice_failed_cb),
+                           self, G_CONNECT_SWAPPED);
+}
+
+static void
+message_bar_record_button_clicked_cb (ChattyMessageBar *self)
+{
+  g_autoptr(GError) error = NULL;
+
+  g_assert (CHATTY_IS_MESSAGE_BAR (self));
+
+  if (self->recorder)
+    return;
+
+  message_bar_take_recorder (self, chatty_voice_recorder_new (NULL));
+  if (!chatty_voice_recorder_start (self->recorder, &error))
+    message_bar_voice_failed_cb (self, error);
+  else
+    message_bar_update_voice (self);
+}
+
+static void
+message_bar_discard_voice_button_clicked_cb (ChattyMessageBar *self)
+{
+  g_assert (CHATTY_IS_MESSAGE_BAR (self));
+
+  message_bar_drop_recorder (self, TRUE);
+  message_bar_update_voice (self);
+}
+
+static void
+message_bar_send_voice_button_clicked_cb (ChattyMessageBar *self)
+{
+  g_assert (CHATTY_IS_MESSAGE_BAR (self));
+
+  if (!self->recorder || self->send_when_finished)
+    return;
+
+  if (chatty_voice_recorder_is_finished (self->recorder)) {
+    message_bar_send_voice (self);
+    return;
+  }
+
+  self->send_when_finished = TRUE;
+  chatty_voice_recorder_stop (self->recorder);
+  message_bar_update_voice (self);
+}
+
+static void
+message_bar_send_voice_cb (GObject      *object,
+                           GAsyncResult *result,
+                           gpointer      user_data)
+{
+  g_autoptr(SendVoiceData) data = user_data;
+  g_autoptr(GError) error = NULL;
+  ChattyMessageBar *self = data->bar;
+
+  /* Matrix chats don't return an error, they mark the message */
+  chatty_chat_send_message_finish (CHATTY_CHAT (object), result, &error);
+
+  if (self->chat != CHATTY_CHAT (object))
+    return;
+
+  if (!error && chatty_message_get_status (data->message) != CHATTY_STATUS_SENDING_FAILED) {
+    chatty_chat_set_unread_count (self->chat, 0);
+    chatty_chat_withdraw_notification (self->chat);
+    return;
+  }
+
+  /* Offer to send it again */
+  if (!self->recorder) {
+    message_bar_take_recorder (self, g_object_ref (data->recorder));
+    message_bar_update_voice (self);
+  }
+
+  message_bar_show_error (self, _("Message Not Sent"),
+                          error ? error->message : _("The voice message could not be uploaded"));
+}
+
+static void
+message_bar_send_voice (ChattyMessageBar *self)
+{
+  g_autoptr(ChattyMessage) message = NULL;
+  g_autoptr(GArray) waveform = NULL;
+  ChattyFile *file;
+  SendVoiceData *data;
+
+  g_assert (CHATTY_IS_MESSAGE_BAR (self));
+  g_assert (chatty_voice_recorder_is_finished (self->recorder));
+
+  self->send_when_finished = FALSE;
+
+  if (!message_bar_is_connected (self)) {
+    message_bar_update_voice (self);
+    return;
+  }
+
+  waveform = chatty_voice_recorder_dup_waveform (self->recorder);
+  file = chatty_file_new_for_voice (chatty_voice_recorder_get_path (self->recorder),
+                                    chatty_voice_recorder_get_duration (self->recorder),
+                                    waveform);
+  if (!file) {
+    message_bar_discard_voice_button_clicked_cb (self);
+    return;
+  }
+
+  message = chatty_message_new (NULL, "", NULL, time (NULL),
+                                CHATTY_MESSAGE_AUDIO,
+                                CHATTY_DIRECTION_OUT, 0);
+  chatty_message_set_files (message, g_list_append (NULL, file));
+
+  data = g_new0 (SendVoiceData, 1);
+  data->bar = g_object_ref (self);
+  data->message = g_object_ref (message);
+  data->recorder = g_object_ref (self->recorder);
+
+  message_bar_drop_recorder (self, FALSE);
+  message_bar_update_voice (self);
+
+  chatty_chat_send_message_async (self->chat, message,
+                                  message_bar_send_voice_cb, data);
+}
+
+/* Never record what the user isn't aware of: when the chat is left, or
+ * another window like that of a call takes over. What was recorded until
+ * then can still be sent. */
+static void
+message_bar_window_active_cb (ChattyMessageBar *self)
+{
+  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
+
+  if (self->recorder &&
+      (!GTK_IS_WINDOW (root) || !gtk_window_is_active (GTK_WINDOW (root)))) {
+    chatty_voice_recorder_stop (self->recorder);
+    message_bar_update_voice (self);
+  }
+}
+
 static void
 chatty_message_chat_encrypt_changed_cb (ChattyMessageBar *self)
 {
@@ -94,6 +380,7 @@ chatty_message_chat_encrypt_changed_cb (ChattyMessageBar *self)
     icon_name = "send-encrypted-symbolic";
 
   gtk_button_set_icon_name (GTK_BUTTON (self->send_message_button), icon_name);
+  gtk_button_set_icon_name (GTK_BUTTON (self->send_voice_button), icon_name);
 }
 
 static void
@@ -152,6 +439,8 @@ chatty_message_account_status_changed_cb (ChattyMessageBar *self)
   enabled = chatty_account_get_status (account) == CHATTY_CONNECTED;
   gtk_widget_set_sensitive (self->send_file_button, enabled);
   gtk_widget_set_sensitive (self->send_message_button, enabled);
+  gtk_widget_set_sensitive (self->record_button, enabled);
+  message_bar_update_voice (self);
 
   gtk_widget_set_visible (self->send_file_button, chatty_chat_has_file_upload (self->chat));
 }
@@ -258,16 +547,11 @@ chatty_update_typing_status (ChattyMessageBar *self)
 static void
 message_bar_attachment_revealer_notify_cb (ChattyMessageBar *self)
 {
-  gboolean has_files, has_text;
-
   g_assert (CHATTY_IS_MESSAGE_BAR (self));
 
-  has_files = gtk_revealer_get_reveal_child (GTK_REVEALER (self->attachment_revealer));
-  has_text = gtk_text_buffer_get_char_count (GTK_TEXT_BUFFER (self->message_buffer)) > 0;
+  message_bar_update_buttons (self);
 
-  gtk_widget_set_visible (self->send_message_button, has_files || has_text);
-
-  if (!has_files) {
+  if (!gtk_revealer_get_reveal_child (GTK_REVEALER (self->attachment_revealer))) {
     gtk_widget_set_sensitive (self->send_file_button, TRUE);
     gtk_widget_set_sensitive (self->message_input, TRUE);
   }
@@ -276,17 +560,13 @@ message_bar_attachment_revealer_notify_cb (ChattyMessageBar *self)
 static void
 message_bar_input_changed_cb (ChattyMessageBar *self)
 {
-  gboolean has_text, has_files;
-
   g_assert (CHATTY_IS_MESSAGE_BAR (self));
 
   if (self->is_self_change)
     return;
 
   g_clear_handle_id (&self->save_timeout_id, g_source_remove);
-  has_text = gtk_text_buffer_get_char_count (GTK_TEXT_BUFFER (self->message_buffer)) > 0;
-  has_files = gtk_revealer_get_reveal_child (GTK_REVEALER (self->attachment_revealer));
-  gtk_widget_set_visible (self->send_message_button, has_text || has_files);
+  message_bar_update_buttons (self);
 
   if (!self->draft_is_loading)
     self->save_timeout_id = g_timeout_add (SAVE_TIMEOUT,
@@ -332,15 +612,8 @@ view_send_message_async_cb (GObject      *object,
   /* XMPP chats refuse to send what can't be encrypted.  The others mark
    * the message as failed if something goes wrong. */
   if (!chatty_chat_send_message_finish (CHATTY_CHAT (object), result, &error) &&
-      error && CHATTY_IS_XMPP_CHAT (object)) {
-    AdwDialog *dialog;
-
-    dialog = adw_alert_dialog_new (_("Message Not Sent"), error->message);
-    adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
-    adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "close");
-    adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
-    adw_dialog_present (dialog, GTK_WIDGET (self));
-  }
+      error && CHATTY_IS_XMPP_CHAT (object))
+    message_bar_show_error (self, _("Message Not Sent"), error->message);
 
   if (!self->chat || self->chat != CHATTY_CHAT (object))
     return;
@@ -511,7 +784,24 @@ chatty_message_bar_map (GtkWidget *widget)
 
   GTK_WIDGET_CLASS (chatty_message_bar_parent_class)->map (widget);
 
+  g_signal_connect_object (gtk_widget_get_root (widget), "notify::is-active",
+                           G_CALLBACK (message_bar_window_active_cb),
+                           self, G_CONNECT_SWAPPED);
+
   gtk_widget_grab_focus (self->message_input);
+}
+
+static void
+chatty_message_bar_unmap (GtkWidget *widget)
+{
+  ChattyMessageBar *self = (ChattyMessageBar *)widget;
+
+  g_signal_handlers_disconnect_by_func (gtk_widget_get_root (widget),
+                                        message_bar_window_active_cb, self);
+  if (self->recorder)
+    chatty_voice_recorder_stop (self->recorder);
+
+  GTK_WIDGET_CLASS (chatty_message_bar_parent_class)->unmap (widget);
 }
 
 /**
@@ -557,6 +847,7 @@ chatty_message_bar_finalize (GObject *object)
 {
   ChattyMessageBar *self = (ChattyMessageBar *)object;
 
+  message_bar_drop_recorder (self, TRUE);
   g_clear_handle_id (&self->save_timeout_id, g_source_remove);
   g_clear_object (&self->chat);
   g_clear_object (&self->history);
@@ -576,6 +867,7 @@ chatty_message_bar_class_init (ChattyMessageBarClass *klass)
   object_class->finalize = chatty_message_bar_finalize;
 
   widget_class->map = chatty_message_bar_map;
+  widget_class->unmap = chatty_message_bar_unmap;
 
   gtk_widget_class_set_template_from_resource (widget_class,
                                                "/sm/puri/Chatty/"
@@ -589,11 +881,22 @@ chatty_message_bar_class_init (ChattyMessageBarClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, message_input);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, send_message_button);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, message_buffer);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, record_button);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, input_box);
+
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, voice_box);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, voice_icon);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, voice_time);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, voice_level);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, send_voice_button);
 
   gtk_widget_class_bind_template_callback (widget_class, message_bar_attachment_revealer_notify_cb);
   gtk_widget_class_bind_template_callback (widget_class, message_bar_input_changed_cb);
   gtk_widget_class_bind_template_callback (widget_class, message_bar_send_file_button_clicked_cb);
   gtk_widget_class_bind_template_callback (widget_class, message_bar_send_message_button_clicked_cb);
+  gtk_widget_class_bind_template_callback (widget_class, message_bar_record_button_clicked_cb);
+  gtk_widget_class_bind_template_callback (widget_class, message_bar_discard_voice_button_clicked_cb);
+  gtk_widget_class_bind_template_callback (widget_class, message_bar_send_voice_button_clicked_cb);
   gtk_widget_class_bind_template_callback (widget_class, message_bar_text_view_preddit_changed_cb);
   gtk_widget_class_bind_template_callback (widget_class, message_bar_text_buffer_clipboard_paste_done_cb);
 
@@ -630,6 +933,9 @@ chatty_message_bar_init (ChattyMessageBar *self)
 #endif
 
   gtk_widget_init_template (GTK_WIDGET (self));
+
+  /* No colours for how loud it is */
+  gtk_level_bar_remove_offset_value (GTK_LEVEL_BAR (self->voice_level), NULL);
 
   files = chatty_attachments_bar_get_files_list (CHATTY_ATTACHMENTS_BAR (self->attachment_bar));
   g_signal_connect_object (files, "items-changed",
@@ -706,8 +1012,15 @@ chatty_message_bar_set_chat (ChattyMessageBar *self,
     gtk_widget_set_valign (self->message_input, GTK_ALIGN_FILL);
   }
 
+  if (chat != self->chat) {
+    message_bar_drop_recorder (self, TRUE);
+    message_bar_update_voice (self);
+  }
+
   if (!g_set_object (&self->chat, chat) || !chat)
     return;
+
+  message_bar_update_buttons (self);
 
   protocol = chatty_item_get_protocols (CHATTY_ITEM (chat));
   if (protocol == CHATTY_PROTOCOL_MMS_SMS) {

@@ -555,9 +555,19 @@ chatty_ma_chat_send_message_async (ChattyChat          *chat,
 
   if (file) {
     g_object_set_data (G_OBJECT (task), "is-file", GINT_TO_POINTER (TRUE));
-    event_id = cm_room_send_file_async (self->cm_room, file, NULL,
-                                        NULL, NULL, NULL,
-                                        ma_chat_send_message_cb, g_steal_pointer (&task));
+    if (chatty_file_get_waveform (files->data)) {
+      GArray *waveform = chatty_file_get_waveform (files->data);
+
+      event_id = cm_room_send_voice_async (self->cm_room, file,
+                                           chatty_file_get_duration (files->data),
+                                           (guint16 *)waveform->data, waveform->len,
+                                           NULL,
+                                           ma_chat_send_message_cb, g_steal_pointer (&task));
+    } else {
+      event_id = cm_room_send_file_async (self->cm_room, file, NULL,
+                                          NULL, NULL, NULL,
+                                          ma_chat_send_message_cb, g_steal_pointer (&task));
+    }
   } else {
     event_id = cm_room_send_text_async (self->cm_room,
                                         chatty_message_get_text (message),

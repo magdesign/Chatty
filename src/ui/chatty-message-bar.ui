@@ -14,7 +14,7 @@
     </child>
 
     <child>
-      <object class="GtkBox">
+      <object class="GtkBox" id="input_box">
         <property name="margin-top">6</property>
         <property name="margin-start">6</property>
         <property name="margin-end">6</property>
@@ -83,7 +83,74 @@
           </object>
         </child>
 
+        <!-- Record voice message button, in place of the send button -->
+        <child>
+          <object class="GtkButton" id="record_button">
+            <property name="visible">0</property>
+            <property name="valign">end</property>
+            <property name="focus-on-click">0</property>
+            <property name="margin-start">6</property>
+            <property name="icon-name">audio-input-microphone-symbolic</property>
+            <property name="tooltip-text" translatable="yes">Record Voice Message</property>
+            <signal name="clicked" handler="message_bar_record_button_clicked_cb" swapped="yes"/>
+          </object>
+        </child>
+
       </object>  <!-- ./GtkBox -->
+    </child>
+
+    <!-- Shown instead of the above while there is a recording -->
+    <child>
+      <object class="GtkBox" id="voice_box">
+        <property name="visible">0</property>
+        <property name="spacing">6</property>
+        <property name="margin-top">6</property>
+        <property name="margin-start">6</property>
+        <property name="margin-end">6</property>
+        <child>
+          <object class="GtkButton">
+            <property name="focus-on-click">0</property>
+            <property name="icon-name">user-trash-symbolic</property>
+            <property name="tooltip-text" translatable="yes">Delete Recording</property>
+            <signal name="clicked" handler="message_bar_discard_voice_button_clicked_cb" swapped="yes"/>
+          </object>
+        </child>
+        <child>
+          <object class="GtkImage" id="voice_icon">
+            <property name="margin-start">6</property>
+            <property name="icon-name">media-record-symbolic</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="voice_time">
+            <style>
+              <class name="numeric"/>
+            </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLevelBar" id="voice_level">
+            <property name="hexpand">1</property>
+            <property name="valign">center</property>
+            <property name="margin-start">6</property>
+            <property name="margin-end">6</property>
+            <accessibility>
+              <property name="label" translatable="yes">Loudness</property>
+            </accessibility>
+          </object>
+        </child>
+        <child>
+          <object class="GtkButton" id="send_voice_button">
+            <property name="focus-on-click">0</property>
+            <property name="icon-name">send-symbolic</property>
+            <property name="tooltip-text" translatable="yes">Send Voice Message</property>
+            <signal name="clicked" handler="message_bar_send_voice_button_clicked_cb" swapped="yes"/>
+            <style>
+              <class name="suggested-action"/>
+            </style>
+          </object>
+        </child>
+      </object>
     </child>
 
   </template>
