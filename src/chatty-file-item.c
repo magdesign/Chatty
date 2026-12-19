@@ -13,6 +13,7 @@
 #include <glib/gi18n.h>
 #include <gst/gst.h>
 
+#include "chatty-audio-player.h"
 #include "chatty-enums.h"
 #include "chatty-file.h"
 #include "chatty-chat-page.h"
@@ -33,6 +34,7 @@ struct _ChattyFileItem
   GtkWidget     *file_title;
   GtkWidget     *video_frame;
   GtkWidget     *video;
+  GtkWidget     *audio_player;
   GtkWidget     *download_append;
   GtkWidget     *download_prepend;
 
@@ -231,6 +233,28 @@ update_file_widget_icon (ChattyFileItem *self,
 }
 
 static gboolean
+item_is_audio (ChattyFileItem *self,
+               const char     *mime_type)
+{
+  g_autofree char *content_type = NULL;
+
+  if (mime_type && g_str_has_prefix (mime_type, "audio/"))
+    return TRUE;
+
+  if (chatty_message_get_msg_type (self->message) == CHATTY_MESSAGE_AUDIO)
+    return TRUE;
+
+  /* Encrypted files often come without their type */
+  if (g_strcmp0 (mime_type, "application/octet-stream") != 0 ||
+      !chatty_file_get_name (self->file))
+    return FALSE;
+
+  content_type = g_content_type_guess (chatty_file_get_name (self->file), NULL, 0, NULL);
+
+  return content_type && g_str_has_prefix (content_type, "audio/");
+}
+
+static gboolean
 item_set_file (gpointer user_data)
 {
   ChattyFileItem *self = user_data;
@@ -294,6 +318,18 @@ item_set_file (gpointer user_data)
       gtk_widget_set_visible (self->download_prepend, TRUE);
   else if (direction == CHATTY_DIRECTION_SYSTEM)
       gtk_widget_set_visible (self->download_prepend, TRUE);
+
+  /* Nothing is decoded before the user wants to listen */
+  if (file_info && item_is_audio (self, file_mime_type)) {
+    const char *content_type = g_file_info_get_content_type (file_info);
+
+    chatty_audio_player_set_file (CHATTY_AUDIO_PLAYER (self->audio_player), file);
+    gtk_widget_set_visible (self->audio_player, TRUE);
+    gtk_widget_set_visible (self->file_overlay, FALSE);
+    /* Voice messages are Opus, their names don't tell anything */
+    if (content_type && strstr (content_type, "opus"))
+      gtk_widget_set_visible (self->file_title, FALSE);
+  }
 
   settings = chatty_settings_get_default ();
   if (!chatty_settings_get_render_attachments (settings)) {
@@ -631,6 +667,7 @@ chatty_file_item_class_init (ChattyFileItemClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyFileItem, file_title);
   gtk_widget_class_bind_template_child (widget_class, ChattyFileItem, video_frame);
   gtk_widget_class_bind_template_child (widget_class, ChattyFileItem, video);
+  gtk_widget_class_bind_template_child (widget_class, ChattyFileItem, audio_player);
   gtk_widget_class_bind_template_child (widget_class, ChattyFileItem, download_append);
   gtk_widget_class_bind_template_child (widget_class, ChattyFileItem, download_prepend);
 
@@ -638,6 +675,7 @@ chatty_file_item_class_init (ChattyFileItemClass *klass)
   gtk_widget_class_bind_template_callback (widget_class, file_item_button_clicked);
   gtk_widget_class_bind_template_callback (widget_class, download_button_clicked);
 
+  g_type_ensure (CHATTY_TYPE_AUDIO_PLAYER);
   g_type_ensure (CHATTY_TYPE_PROGRESS_BUTTON);
 }
 

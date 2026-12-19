@@ -63,6 +63,11 @@
               </object>
             </child>
             <child>
+              <object class="ChattyAudioPlayer" id="audio_player">
+                <property name="visible">0</property>
+              </object>
+            </child>
+            <child>
               <object class="GtkLabel" id="file_title">
                 <property name="visible">0</property>
                 <property name="halign">start</property>

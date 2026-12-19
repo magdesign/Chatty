@@ -27,6 +27,7 @@
 #include "chatty-message-bar.h"
 
 #include "chatty-account.h"
+#include "chatty-audio-player.h"
 #include "chatty-attachments-bar.h"
 #include "chatty-entry.h"
 #include "chatty-history.h"
@@ -245,6 +246,7 @@ message_bar_record_button_clicked_cb (ChattyMessageBar *self)
   if (self->recorder)
     return;
 
+  chatty_audio_player_pause_all ();
   message_bar_take_recorder (self, chatty_voice_recorder_new (NULL));
   if (!chatty_voice_recorder_start (self->recorder, &error))
     message_bar_voice_failed_cb (self, error);

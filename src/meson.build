@@ -31,6 +31,7 @@ libsrc += [
   'chatty-application.c',
   'chatty-attachment.c',
   'chatty-attachments-bar.c',
+  'chatty-audio-player.c',
   'chatty-avatar.c',
   'chatty-chat-list.c',
   'chatty-chat-page.c',

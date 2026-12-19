@@ -20,6 +20,7 @@
     <file preprocess="xml-stripblanks">ui/chatty-contact-list.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-contact-row.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-attachment.ui</file>
+    <file preprocess="xml-stripblanks">ui/chatty-audio-player.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-file-item.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-dialog-wrong-pw.ui</file>
     <file preprocess="xml-stripblanks">ui/chatty-progress-button.ui</file>

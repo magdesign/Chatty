@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <template class="ChattyAudioPlayer" parent="GtkBox">
+    <property name="spacing">6</property>
+    <child>
+      <object class="GtkButton" id="play_button">
+        <property name="valign">center</property>
+        <property name="focus-on-click">0</property>
+        <property name="icon-name">media-playback-start-symbolic</property>
+        <property name="tooltip-text" translatable="yes">Play</property>
+        <signal name="clicked" handler="audio_player_play_button_clicked_cb" swapped="yes"/>
+        <style>
+          <class name="circular"/>
+        </style>
+      </object>
+    </child>
+    <child>
+      <object class="GtkScale" id="scale">
+        <property name="width-request">130</property>
+        <property name="hexpand">1</property>
+        <property name="valign">center</property>
+        <property name="sensitive">0</property>
+        <property name="adjustment">
+          <object class="GtkAdjustment" id="adjustment">
+            <property name="step-increment">1</property>
+            <property name="page-increment">5</property>
+          </object>
+        </property>
+        <signal name="change-value" handler="audio_player_change_value_cb" swapped="yes"/>
+        <accessibility>
+          <property name="label" translatable="yes">Position</property>
+        </accessibility>
+      </object>
+    </child>
+    <child>
+      <object class="GtkLabel" id="time_label">
+        <property name="width-chars">4</property>
+        <property name="xalign">1</property>
+        <style>
+          <class name="numeric"/>
+        </style>
+      </object>
+    </child>
+  </template>
+</interface>

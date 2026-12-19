@@ -39,6 +39,7 @@ foreach item: test_items
 endforeach
 
 test_items_shared_lib = [
+  'audio-player',
   'message-bar',
   'message-row',
   'utils',

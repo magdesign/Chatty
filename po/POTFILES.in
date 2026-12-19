@@ -5,6 +5,7 @@ src/chatty-application.c
 src/chatty-application.h
 src/chatty-avatar.c
 src/chatty-avatar.h
+src/chatty-audio-player.c
 src/chatty-chat-list.c
 src/chatty-chat-page.c
 src/chatty-chat.c
@@ -67,6 +68,7 @@ src/matrix/chatty-ma-key-chat.c
 src/mm/chatty-mmsd.c
 src/mm/chatty-mmsd.h
 src/mm/chatty-mm-account.c
+src/ui/chatty-audio-player.ui
 src/ui/chatty-attachment.ui
 src/ui/chatty-chat-page.ui
 src/ui/chatty-contact-row.ui
