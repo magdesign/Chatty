@@ -7,6 +7,28 @@ via [libdino].
 
 XMPP chats are end-to-end encrypted with OMEMO by default.
 
+![Playing a voice message, and recording one](data/screenshots/voice-messages.png)
+
+## Voice messages
+
+XMPP and Matrix chats can send and play voice messages:
+
+- Tap the microphone next to the text field to start recording. It's
+  there as long as no text is entered.
+- Then send the recording with the button on the right, or delete it with
+  the one on the left. If the chat is encrypted, so is the recording.
+- Recording stops by itself when you leave the chat or when another window
+  comes to the front, for example for a call. You can still send what was
+  recorded until then.
+- Voice messages and other sounds play in the chat. Drag the slider to
+  change the position.
+
+They are recorded as Opus in Ogg, about 190 kB per minute. Matrix clients
+show them as voice messages, XMPP clients get them as a sound file.
+Recording needs the "base" and "good" plugins of GStreamer
+(`gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good` on Debian,
+`gstreamer1-plugins-base` and `gstreamer1-plugins-good` on Fedora).
+
 ## Build and install
 
 ### Getting the source
@@ -138,6 +160,7 @@ Chatty stores data in the following locations:
 - `~/.purple/chatty/db/chatty-history.db` - SMS and MMS chat history
 - `~/.purple/chatty/db/matrix.db` - Matrix chat history and related data
 - `~/.local/share/chatty/` - Downloaded files and avatars are stored here
+- `~/.cache/chatty/voice/` - Recorded voice messages, deleted at the next start
 - `~/.local/share/chatty/xmpp/` - XMPP accounts, chat history and OMEMO keys
 - `~/.cache/chatty` - Cached data and temporary files are stored here
 
