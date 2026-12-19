@@ -1,0 +1,355 @@
+From b572e25f1cb6f725dd81b0583c8e47b250d7a38e Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sat, 19 Dec 2026 20:37:51 +0200
+Subject: [PATCH] room: Send voice messages
+
+Files are always sent as m.file, so other clients offer a recording as
+a download only. Add a way to send one as what it is: an m.audio event
+with its length and loudness over time and marked as voice message, with
+the unstable names of MSC3245 and MSC1767 that the clients use.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-room.c                              | 81 ++++++++++++++++++----
+ src/cm-room.h                              |  8 +++
+ src/events/cm-room-message-event-private.h |  5 ++
+ src/events/cm-room-message-event.c         | 81 +++++++++++++++++++++-
+ tests/event.c                              | 35 ++++++++++
+ 5 files changed, 195 insertions(+), 15 deletions(-)
+
+diff --git a/src/cm-room.c b/src/cm-room.c
+index 2104078..211ed42 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -1548,7 +1548,7 @@ room_send_message_from_queue (CmRoom *self)
+   message = g_task_get_task_data (message_task);
+   g_assert (CM_IS_ROOM_MESSAGE_EVENT (message));
+ 
+-  if (cm_room_message_event_get_msg_type (message) == CM_CONTENT_TYPE_FILE)
++  if (cm_room_message_event_get_file (message))
+     {
+       GFileProgressCallback progress_cb;
+       gpointer progress_user_data;
+@@ -1862,6 +1862,33 @@ cm_room_send_text_finish (CmRoom       *self,
+   return g_task_propagate_pointer (G_TASK (result), error);
+ }
+ 
++/* Takes ownership of @message and @message_task */
++static const char *
++room_queue_file_message (CmRoom             *self,
++                         CmRoomMessageEvent *message,
++                         GTask              *message_task)
++{
++  CmUser *user;
++
++  cm_event_create_txn_id (CM_EVENT (message),
++                          cm_client_pop_event_id (self->client));
++  g_task_set_task_data (message_task, message, g_object_unref);
++  g_task_set_source_tag (message_task, cm_room_send_file_async);
++
++  user = room_find_user (self, cm_client_get_user_id (self->client), TRUE);
++  cm_event_set_sender (CM_EVENT (message), user);
++
++  g_debug ("(%p) Queue send file message, txn-id: '%s'",
++           self, cm_event_get_txn_id (CM_EVENT (message)));
++  cm_room_event_list_append_event (self->room_event, CM_EVENT (message));
++
++  g_queue_push_tail (self->message_queue, message_task);
++
++  room_send_message_from_queue (self);
++
++  return cm_event_get_txn_id (CM_EVENT (message));
++}
++
+ /**
+  * cm_room_send_file_async:
+  * @self: The room
+@@ -1886,7 +1913,6 @@ cm_room_send_file_async (CmRoom                *self,
+                          gpointer               user_data)
+ {
+   CmRoomMessageEvent *message;
+-  CmUser *user;
+   GTask *message_task;
+ 
+   g_return_val_if_fail (CM_IS_ROOM (self), NULL);
+@@ -1899,23 +1925,50 @@ cm_room_send_file_async (CmRoom                *self,
+   message = cm_room_message_event_new (CM_CONTENT_TYPE_FILE);
+   cm_event_set_state (CM_EVENT (message), CM_EVENT_STATE_WAITING);
+   cm_room_message_event_set_file (message, file, body);
+-  cm_event_create_txn_id (CM_EVENT (message),
+-                          cm_client_pop_event_id (self->client));
+-  g_task_set_task_data (message_task, message, g_object_unref);
+-  g_task_set_source_tag (message_task, cm_room_send_file_async);
+ 
+-  user = room_find_user (self, cm_client_get_user_id (self->client), TRUE);
+-  cm_event_set_sender (CM_EVENT (message), user);
++  return room_queue_file_message (self, message, message_task);
++}
+ 
+-  g_debug ("(%p) Queue send file message, txn-id: '%s'",
+-           self, cm_event_get_txn_id (CM_EVENT (message)));
+-  cm_room_event_list_append_event (self->room_event, CM_EVENT (message));
++/**
++ * cm_room_send_voice_async:
++ * @self: The room
++ * @file: The recording, Opus in an Ogg container
++ * @duration: The length of the recording in milliseconds
++ * @waveform: (nullable) (array length=n_waveform): The loudness over
++ * time, each value from 0 to 1024
++ * @n_waveform: The number of values in @waveform
++ * @cancellable: (nullable): A #GCancellable
++ * @callback: The callback to run when ready
++ * @user_data: user data for @callback
++ *
++ * Send a voice message. Other than for files sent with
++ * [method@Room.send_file_async] clients show it as something to listen to.
++ *
++ * Run [method@Room.send_file_finish] to get the result.
++ */
++const char *
++cm_room_send_voice_async (CmRoom              *self,
++                          GFile               *file,
++                          guint                duration,
++                          const guint16       *waveform,
++                          guint                n_waveform,
++                          GCancellable        *cancellable,
++                          GAsyncReadyCallback  callback,
++                          gpointer             user_data)
++{
++  CmRoomMessageEvent *message;
++  GTask *message_task;
+ 
+-  g_queue_push_tail (self->message_queue, message_task);
++  g_return_val_if_fail (CM_IS_ROOM (self), NULL);
++  g_return_val_if_fail (G_IS_FILE (file), NULL);
+ 
+-  room_send_message_from_queue (self);
++  message_task = g_task_new (self, cancellable, callback, user_data);
+ 
+-  return cm_event_get_txn_id (CM_EVENT (message));
++  message = cm_room_message_event_new (CM_CONTENT_TYPE_AUDIO);
++  cm_event_set_state (CM_EVENT (message), CM_EVENT_STATE_WAITING);
++  cm_room_message_event_set_voice (message, file, duration, waveform, n_waveform);
++
++  return room_queue_file_message (self, message, message_task);
+ }
+ 
+ char *
+diff --git a/src/cm-room.h b/src/cm-room.h
+index e6cb545..b78baf1 100644
+--- a/src/cm-room.h
++++ b/src/cm-room.h
+@@ -76,6 +76,14 @@ const char   *cm_room_send_file_async             (CmRoom                *self,
+                                                    GCancellable          *cancellable,
+                                                    GAsyncReadyCallback    callback,
+                                                    gpointer               user_data);
++const char   *cm_room_send_voice_async            (CmRoom                *self,
++                                                   GFile                 *file,
++                                                   guint                  duration,
++                                                   const guint16         *waveform,
++                                                   guint                  n_waveform,
++                                                   GCancellable          *cancellable,
++                                                   GAsyncReadyCallback    callback,
++                                                   gpointer               user_data);
+ char         *cm_room_send_file_finish            (CmRoom                *self,
+                                                    GAsyncResult          *result,
+                                                    GError               **error);
+diff --git a/src/events/cm-room-message-event-private.h b/src/events/cm-room-message-event-private.h
+index fef32b7..a7a7937 100644
+--- a/src/events/cm-room-message-event-private.h
++++ b/src/events/cm-room-message-event-private.h
+@@ -26,6 +26,11 @@ void                cm_room_message_event_set_body      (CmRoomMessageEvent *sel
+ void                cm_room_message_event_set_file      (CmRoomMessageEvent *self,
+                                                          GFile              *file,
+                                                          const char         *body);
++void                cm_room_message_event_set_voice     (CmRoomMessageEvent *self,
++                                                         GFile              *file,
++                                                         guint               duration,
++                                                         const guint16      *waveform,
++                                                         guint               n_waveform);
+ GFile              *cm_room_message_event_get_file      (CmRoomMessageEvent *self);
+ 
+ 
+diff --git a/src/events/cm-room-message-event.c b/src/events/cm-room-message-event.c
+index 4b81730..7194d49 100644
+--- a/src/events/cm-room-message-event.c
++++ b/src/events/cm-room-message-event.c
+@@ -33,11 +33,49 @@ struct _CmRoomMessageEvent
+   GInputStream   *istream;
+   char           *mxc_uri;
+ 
++  /* For voice messages that are sent */
++  GArray         *waveform;
++  guint           duration;     /* milliseconds */
++  gboolean        is_voice;
++
+   gboolean       downloading_file;
+ };
+ 
+ G_DEFINE_TYPE (CmRoomMessageEvent, cm_room_message_event, CM_TYPE_ROOM_EVENT)
+ 
++/* The unstable names of MSC3245 are those the clients use */
++static void
++room_message_add_voice_json (CmRoomMessageEvent *self,
++                             JsonObject         *root)
++{
++  CmInputStream *stream;
++  JsonObject *child;
++
++  child = json_object_new ();
++  json_object_set_string_member (child, "mimetype", "audio/ogg");
++  json_object_set_int_member (child, "duration", self->duration);
++
++  stream = g_object_get_data (G_OBJECT (self->file), "stream");
++  if (stream)
++    json_object_set_int_member (child, "size", cm_input_stream_get_size (stream));
++  json_object_set_object_member (root, "info", child);
++
++  child = json_object_new ();
++  json_object_set_int_member (child, "duration", self->duration);
++  if (self->waveform && self->waveform->len)
++    {
++      JsonArray *array;
++
++      array = json_array_new ();
++      for (guint i = 0; i < self->waveform->len; i++)
++        json_array_add_int_element (array, g_array_index (self->waveform, guint16, i));
++      json_object_set_array_member (child, "waveform", array);
++    }
++  json_object_set_object_member (root, "org.matrix.msc1767.audio", child);
++
++  json_object_set_object_member (root, "org.matrix.msc3245.voice", json_object_new ());
++}
++
+ static JsonObject *
+ room_message_generate_json (CmRoomMessageEvent *self,
+                             CmRoom             *room)
+@@ -61,9 +99,11 @@ room_message_generate_json (CmRoomMessageEvent *self,
+       g_autofree char *name = NULL;
+ 
+       name = g_file_get_basename (file);
+-      json_object_set_string_member (root, "msgtype", "m.file");
++      json_object_set_string_member (root, "msgtype", self->is_voice ? "m.audio" : "m.file");
+       json_object_set_string_member (root, "body", body ?: name);
+       json_object_set_string_member (root, "filename", name);
++      if (self->is_voice)
++        room_message_add_voice_json (self, root);
+       if (!cm_room_is_encrypted (room))
+         {
+           const char *mxc_uri;
+@@ -158,6 +198,7 @@ cm_room_message_event_finalize (GObject *object)
+   g_free (self->mxc_uri);
+   g_free (self->file_path);
+   g_clear_object (&self->file);
++  g_clear_pointer (&self->waveform, g_array_unref);
+ 
+   G_OBJECT_CLASS (cm_room_message_event_parent_class)->finalize (object);
+ }
+@@ -310,6 +351,44 @@ cm_room_message_event_set_file (CmRoomMessageEvent *self,
+     self->body = g_file_get_basename (file);
+ }
+ 
++/*
++ * cm_room_message_event_set_voice:
++ * @self: A message of type %CM_CONTENT_TYPE_AUDIO
++ * @file: The recording, Opus in an Ogg container
++ * @duration: The length in milliseconds
++ * @waveform: (nullable): The loudness over time, from 0 to 1024
++ * @n_waveform: The number of values in @waveform
++ *
++ * Make this a voice message, to be sent.
++ */
++void
++cm_room_message_event_set_voice (CmRoomMessageEvent *self,
++                                 GFile              *file,
++                                 guint               duration,
++                                 const guint16      *waveform,
++                                 guint               n_waveform)
++{
++  g_return_if_fail (CM_IS_ROOM_MESSAGE_EVENT (self));
++  g_return_if_fail (self->type == CM_CONTENT_TYPE_AUDIO);
++  g_return_if_fail (G_IS_FILE (file));
++  g_return_if_fail (!self->file);
++
++  g_set_object (&self->file, file);
++  g_free (self->body);
++  self->body = g_file_get_basename (file);
++  /* Nothing to download as long as the recording is there */
++  g_free (self->file_path);
++  self->file_path = g_file_get_path (file);
++  self->is_voice = TRUE;
++  self->duration = duration;
++
++  if (waveform && n_waveform)
++    {
++      self->waveform = g_array_sized_new (FALSE, FALSE, sizeof (guint16), n_waveform);
++      g_array_append_vals (self->waveform, waveform, n_waveform);
++    }
++}
++
+ GFile *
+ cm_room_message_event_get_file (CmRoomMessageEvent *self)
+ {
+diff --git a/tests/event.c b/tests/event.c
+index e1e9605..b6d46e8 100644
+--- a/tests/event.c
++++ b/tests/event.c
+@@ -11,6 +11,7 @@
+ #undef G_LOG_DOMAIN
+ 
+ #include "events/cm-event.c"
++#include "events/cm-room-message-event-private.h"
+ 
+ static JsonObject *
+ parse (const char *json)
+@@ -104,6 +105,39 @@ test_event_redacted (void)
+ }
+ 
+ 
++static void
++test_event_voice (void)
++{
++  const guint16 waveform[] = { 0, 512, 1024 };
++  g_autoptr (GFile) file = g_file_new_for_path ("/nonexistent/voice.opus");
++  g_autoptr (CmRoomMessageEvent) event = cm_room_message_event_new (CM_CONTENT_TYPE_AUDIO);
++  g_autoptr (CmRoom) room = cm_room_new ("!room:example.org");
++  g_autoptr (JsonObject) root = NULL;
++  JsonObject *child;
++  JsonArray *array;
++
++  g_object_set_data_full (G_OBJECT (file), "uri", g_strdup ("mxc://example.org/a"), g_free);
++  cm_room_message_event_set_voice (event, file, 2500, waveform, G_N_ELEMENTS (waveform));
++  g_assert_cmpstr (cm_room_message_event_get_file_path (event), ==, "/nonexistent/voice.opus");
++
++  root = cm_event_generate_json (CM_EVENT (event), room);
++  g_assert_cmpstr (json_object_get_string_member (root, "msgtype"), ==, "m.audio");
++  g_assert_cmpstr (json_object_get_string_member (root, "url"), ==, "mxc://example.org/a");
++  g_assert_cmpstr (json_object_get_string_member (root, "body"), ==, "voice.opus");
++  g_assert_true (json_object_has_member (root, "org.matrix.msc3245.voice"));
++
++  child = json_object_get_object_member (root, "info");
++  g_assert_cmpstr (json_object_get_string_member (child, "mimetype"), ==, "audio/ogg");
++  g_assert_cmpint (json_object_get_int_member (child, "duration"), ==, 2500);
++
++  child = json_object_get_object_member (root, "org.matrix.msc1767.audio");
++  g_assert_cmpint (json_object_get_int_member (child, "duration"), ==, 2500);
++  array = json_object_get_array_member (child, "waveform");
++  g_assert_cmpint (json_array_get_length (array), ==, 3);
++  g_assert_cmpint (json_array_get_int_element (array, 1), ==, 512);
++}
++
++
+ int
+ main (int argc, char *argv[])
+ {
+@@ -113,6 +147,7 @@ main (int argc, char *argv[])
+   g_test_add_func ("/event/redaction/in-content", test_event_redaction_in_content);
+   g_test_add_func ("/event/replace/encrypted", test_event_replace_encrypted);
+   g_test_add_func ("/event/redacted", test_event_redacted);
++  g_test_add_func ("/event/voice", test_event_voice);
+ 
+   return g_test_run ();
+ }
+-- 
+2.55.0
+
