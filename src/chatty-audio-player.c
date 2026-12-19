@@ -261,6 +261,10 @@ audio_player_play (ChattyAudioPlayer *self)
     uri = g_file_get_uri (self->file);
     g_object_set (self->playbin, "uri", uri, "video-sink", sink, NULL);
 
+    /* Videos in chats are muted, and sound servers remember that for the
+     * application: without this, nothing would be heard afterwards */
+    g_object_set (self->playbin, "volume", 1.0, "mute", FALSE, NULL);
+
     bus = gst_element_get_bus (self->playbin);
     self->bus_id = gst_bus_add_watch (bus, audio_player_bus_cb, self);
     self->seek_to = gtk_adjustment_get_value (self->adjustment);
