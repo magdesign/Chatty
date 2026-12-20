@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 12:16:41 +0200
+Subject: [PATCH 18/20] input-stream: Verify the checksum of encrypted files
+
+It was never compared, so the server could change files unnoticed. Refuse
+such files, as the specification demands.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-input-stream.c | 26 +++++++++++++++++++++++++-
+ src/cm-utils.c        |  5 +++++
+ 2 files changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/src/cm-input-stream.c b/src/cm-input-stream.c
+index 09a9340..1c210a2 100644
+--- a/src/cm-input-stream.c
++++ b/src/cm-input-stream.c
+@@ -32,6 +32,9 @@ struct _CmInputStream
+   GChecksum         *checksum;
+   gboolean           checksum_complete;
+   gboolean           encrypt;
++  /* For encrypted files that are downloaded */
++  gboolean           verify;
++  char              *expected_sha256;
+ 
+   char              *buffer;
+   int                buffer_len;
+@@ -144,7 +147,22 @@ cm_input_stream_read_fn (GInputStream  *stream,
+     }
+ 
+   if (!self->gcr_error && self->cipher_hd && n_read == 0)
+-    self->checksum_complete = TRUE;
++    {
++      self->checksum_complete = TRUE;
++
++      /* Without the right checksum somebody changed the file on its way */
++      if (self->verify)
++        {
++          g_autofree char *sha256 = cm_input_stream_get_sha256 (self);
++
++          if (!sha256 || g_strcmp0 (sha256, self->expected_sha256) != 0)
++            {
++              g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
++                           "The checksum of the file is wrong");
++              return -1;
++            }
++        }
++    }
+ 
+  end:
+   if (self->gcr_error)
+@@ -168,6 +186,7 @@ cm_input_stream_finalize (GObject *object)
+   g_clear_pointer (&self->buffer, g_free);
+   g_clear_pointer (&self->aes_iv_base64, g_free);
+   g_clear_pointer (&self->aes_key_base64, g_free);
++  g_clear_pointer (&self->expected_sha256, g_free);
+ 
+   g_clear_object (&self->file_info);
+ 
+@@ -250,6 +269,11 @@ cm_input_stream_set_file_enc (CmInputStream *self,
+   g_return_if_fail (file->aes_key_base64);
+   g_return_if_fail (!self->cipher_hd);
+ 
++  self->verify = TRUE;
++  self->expected_sha256 = g_strdup (file->sha256_base64);
++  if (self->expected_sha256)
++    g_strdelimit (self->expected_sha256, "=", '\0');
++
+   self->gcr_error = gcry_cipher_open (&cipher_hd, GCRY_CIPHER_AES256, GCRY_CIPHER_MODE_CTR, 0);
+ 
+   if (!self->gcr_error)
+diff --git a/src/cm-utils.c b/src/cm-utils.c
+index 0ab48de..bccb35c 100644
+--- a/src/cm-utils.c
++++ b/src/cm-utils.c
+@@ -1355,6 +1355,11 @@ utils_file_stream_cb (GObject      *obj,
+   g_output_stream_splice_finish (G_OUTPUT_STREAM (obj), result, &error);
+ 
+   if (error) {
++    GFile *out_file = g_object_get_data (user_data, "file");
++
++    /* Don't leave a part of it, or something that was tampered with */
++    if (out_file)
++      g_file_delete (out_file, NULL, NULL);
+     g_task_return_error (task, error);
+   } else {
+     GFile *out_file;

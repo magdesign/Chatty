@@ -19,4 +19,8 @@ diff_files =
   libcmatrix/0013-room-Tell-if-there-are-unread-messages.patch,
   libcmatrix/0014-room-Allow-to-mention-users-in-messages.patch,
   libcmatrix/0015-client-Don-t-get-stuck-when-the-IDs-of-one-time-keys.patch,
-  libcmatrix/0016-room-Forget-unread-messages-at-once-and-keep-trying-.patch
+  libcmatrix/0016-room-Forget-unread-messages-at-once-and-keep-trying-.patch,
+  libcmatrix/0017-client-Don-t-lose-room-keys-that-were-sent-to-us.patch,
+  libcmatrix/0018-input-stream-Verify-the-checksum-of-encrypted-files.patch,
+  libcmatrix/0019-enc-Check-incoming-keys-and-messages-and-save-sessio.patch,
+  libcmatrix/0020-room-Only-give-keys-to-the-members-of-the-room.patch

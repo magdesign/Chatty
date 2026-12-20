@@ -11,6 +11,9 @@ Released December 2026
   - Send pictures, videos and audio files with their type and size
   - Show unread messages in rooms without notifications
   - Move chats with new messages to the top
+  - Only give the keys to new messages to the members of a room, and replace
+    them when somebody leaves
+  - Don't lose encryption keys, and check incoming keys and files
 
 chatty 0.9.0~rc1
 ----------------

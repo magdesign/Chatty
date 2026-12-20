@@ -1,0 +1,796 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 12:16:41 +0200
+Subject: [PATCH 20/20] room: Only give keys to the members of the room
+
+Everybody who sent a message was taken for a member. So users who left or
+were banned got the keys to new messages once the history was loaded. If
+somebody was kicked the sender of the event was removed from the members
+instead, which is who did it, while the kicked user kept getting the keys.
+Users who were banned were never removed.
+
+Take only those for members whom the server says to be joined, and use a
+new key if somebody leaves. Also
+
+- use new keys after the number of messages and the time that are set for
+  the room, which never happened,
+- give the keys to users who join later,
+- don't send anything before it's known if the room is encrypted,
+- don't wait forever for the devices of users whose server is down, and
+  try again after errors,
+- fail messages that nobody could decrypt.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-room.c              | 364 ++++++++++++++++++++++++++++---------
+ src/events/cm-room-event.c |   9 +-
+ src/users/cm-user-list.c   |   8 +-
+ tests/room.c               | 113 ++++++++++++
+ 4 files changed, 401 insertions(+), 93 deletions(-)
+
+diff --git a/src/cm-room.c b/src/cm-room.c
+index 58dda72..a5f0dc2 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -36,6 +36,8 @@
+  * A Matrix room. This class provides access to properties of the room
+  * including a list of events maintained as a `GListModel`.
+  */
++#define RETRY_TIMEOUT 15 /* seconds */
++
+ struct _CmRoom
+ {
+   GObject parent_instance;
+@@ -98,6 +100,9 @@ struct _CmRoom
+   gboolean    claiming_keys;
+   gboolean    keys_claimed;
+   gboolean    uploading_keys;
++  /* The room key has to be replaced while a request for the old one is running */
++  gboolean    keys_outdated;
++  gboolean    devices_checked;
+   gboolean    initial_sync_done;
+ 
+   gboolean    is_accepting_invite;
+@@ -124,7 +129,6 @@ typedef struct
+   GMainLoop *loop;
+ } CmRoomSyncData;
+ 
+-/* static gboolean room_resend_message          (gpointer user_data); */
+ static void     room_send_message_from_queue (CmRoom *self);
+ 
+ static CmUser *
+@@ -132,31 +136,137 @@ room_find_user (CmRoom     *self,
+                 GRefString *matrix_id,
+                 gboolean    add_if_missing)
+ {
+-  CmUserList *user_list;
+-  GListModel *model;
+-  CmUser *user = NULL;
+-
+   g_assert (CM_IS_ROOM (self));
+   g_assert (matrix_id && *matrix_id == '@');
+   g_return_val_if_fail (self->client, NULL);
+ 
+-  user_list = cm_client_get_user_list (self->client);
+-  user = cm_user_list_find_user (user_list, matrix_id, add_if_missing);
+-  model = G_LIST_MODEL (self->joined_members);
++  /* Not everybody who wrote something in the room is (still) in the room */
++  return cm_user_list_find_user (cm_client_get_user_list (self->client),
++                                 matrix_id, add_if_missing);
++}
+ 
+-  if (user &&
+-      !cm_utils_get_item_position (model, user, NULL))
+-    {
+-      if (cm_room_is_encrypted (self))
+-        g_ptr_array_add (self->changed_users, g_object_ref (user));
++/*
++ * The members get the keys to the messages of the room, so only users the
++ * server told to be joined may be added.
++ */
++static void
++room_add_member (CmRoom *self,
++                 CmUser *user)
++{
++  GRefString *user_id;
++
++  g_assert (CM_IS_ROOM (self));
++  g_assert (CM_IS_USER (user));
++
++  user_id = cm_user_get_id (user);
++
++  if (g_hash_table_contains (self->joined_members_table, user_id))
++    return;
++
++  /* Get the devices, and give them the key. We may be told later that the
++   * room is encrypted. */
++  if (!g_ptr_array_find (self->changed_users, user, NULL))
++    g_ptr_array_add (self->changed_users, g_object_ref (user));
++
++  g_hash_table_insert (self->joined_members_table,
++                       g_ref_string_acquire (user_id),
++                       g_object_ref (user));
++  g_list_store_append (self->joined_members, user);
++}
++
++/*
++ * Make the next message use a new key, which is given to those who are
++ * members by then.
++ */
++static void
++room_drop_group_key (CmRoom *self)
++{
++  CmEnc *enc;
++
++  g_assert (CM_IS_ROOM (self));
++
++  if (!self->client)
++    return;
++
++  enc = cm_client_get_enc (self->client);
++  if (enc)
++    cm_enc_rm_room_group_key (enc, self);
++
++  self->keys_claimed = FALSE;
++  self->devices_checked = FALSE;
++
++  /* Who gets the key was decided already. It's dropped when they are done. */
++  if (self->claiming_keys || self->uploading_keys)
++    self->keys_outdated = TRUE;
++  else if (self->one_time_keys)
++    g_ptr_array_set_size (self->one_time_keys, 0);
++}
++
++static void
++room_remove_member (CmRoom     *self,
++                    GRefString *user_id)
++{
++  g_autoptr(CmUser) user = NULL;
++
++  g_assert (CM_IS_ROOM (self));
+ 
+-      g_list_store_append (self->joined_members, user);
+-      g_hash_table_insert (self->joined_members_table,
+-                           g_ref_string_acquire (matrix_id),
+-                           g_object_ref (user));
++  user = g_hash_table_lookup (self->joined_members_table, user_id);
++  if (user)
++    {
++      g_object_ref (user);
++      g_hash_table_remove (self->joined_members_table, user_id);
++      cm_utils_remove_list_item (self->joined_members, user);
++      g_ptr_array_remove (self->changed_users, user);
++      g_hash_table_remove (self->changed_devices, user_id);
+     }
+ 
+-  return user;
++  /* Also if the user wasn't known to be a member, as the members may not be
++   * loaded yet while there is a key from the last time */
++  room_drop_group_key (self);
++}
++
++/* Return %TRUE if the key was dropped in the meantime */
++static gboolean
++room_check_keys_outdated (CmRoom *self)
++{
++  if (!self->keys_outdated)
++    return FALSE;
++
++  self->keys_outdated = FALSE;
++  room_drop_group_key (self);
++
++  return TRUE;
++}
++
++static void
++room_retry_sending (gpointer user_data)
++{
++  CmRoom *self = user_data;
++
++  self->retry_timeout_id = 0;
++  room_send_message_from_queue (self);
++}
++
++/* Keep the messages and try again, e.g. if there is no network */
++static void
++room_schedule_retry (CmRoom *self)
++{
++  if (!self->retry_timeout_id && !g_queue_is_empty (self->message_queue))
++    self->retry_timeout_id = g_timeout_add_seconds_once (RETRY_TIMEOUT, room_retry_sending, self);
++}
++
++static void
++room_fail_messages (CmRoom     *self,
++                    const char *reason)
++{
++  GTask *message_task;
++
++  while ((message_task = g_queue_pop_head (self->message_queue)))
++    {
++      cm_event_set_state (g_task_get_task_data (message_task), CM_EVENT_STATE_SENDING_FAILED);
++      g_task_return_new_error (message_task, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", reason);
++      g_object_unref (message_task);
++    }
+ }
+ 
+ static char *
+@@ -252,11 +362,28 @@ room_load_device_keys_cb (GObject      *object,
+   users = cm_user_list_load_devices_finish (CM_USER_LIST (object), result, &error);
+   self->querying_keys = FALSE;
+ 
++  /* Try those again. If there was no error the servers of users that are
++   * left couldn't be reached, which must not keep us from sending. */
++  if (error)
++    {
++      GPtrArray *pending = g_object_get_data (G_OBJECT (result), "users");
++
++      for (guint i = 0; pending && i < pending->len; i++)
++        {
++          CmUser *user = pending->pdata[i];
++
++          if (g_hash_table_contains (self->joined_members_table, cm_user_get_id (user)) &&
++              !g_ptr_array_find (self->changed_users, user, NULL))
++            g_ptr_array_add (self->changed_users, g_object_ref (user));
++        }
++    }
++
+   g_debug ("(%p) Load user devices %s", self, CM_LOG_SUCCESS (!error));
+ 
+   if (error)
+     {
+       g_debug ("(%p) Load user devices error: %s", self, error->message);
++      room_schedule_retry (self);
+     }
+   else
+     {
+@@ -280,9 +407,36 @@ room_claim_keys_cb (GObject      *object,
+ 
+   g_debug ("(%p) Claim keys %s", self, CM_LOG_SUCCESS (!error));
+ 
+-  if (error)
++  /* Keys are for the devices we asked for */
++  if (room_check_keys_outdated (self))
++    {
++      g_clear_error (&error);
++      room_send_message_from_queue (self);
++      return;
++    }
++
++  if (g_error_matches (error, CM_ERROR, CM_ERROR_USER_DEVICE_CHANGED))
++    {
++      g_debug ("(%p) claim keys error: %s", self, error->message);
++
++      /* Only those that changed are asked for again */
++      for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->joined_members)); i++)
++        {
++          g_autoptr(CmUser) user = NULL;
++
++          user = g_list_model_get_item (G_LIST_MODEL (self->joined_members), i);
++          if (!g_ptr_array_find (self->changed_users, user, NULL))
++            g_ptr_array_add (self->changed_users, g_steal_pointer (&user));
++        }
++      self->keys_claimed = FALSE;
++      room_send_message_from_queue (self);
++    }
++  else if (error)
+     {
+       g_debug ("(%p) claim keys error: %s", self, error->message);
++      /* The list of devices is gone, claim for all */
++      self->keys_claimed = FALSE;
++      room_schedule_retry (self);
+     }
+   else
+     {
+@@ -303,9 +457,16 @@ room_upload_keys_cb (GObject      *object,
+   self->uploading_keys = FALSE;
+   g_debug ("(%p) Upload keys %s", self, CM_LOG_SUCCESS (!error));
+ 
++  if (room_check_keys_outdated (self))
++    {
++      room_send_message_from_queue (self);
++      return;
++    }
++
+   if (error)
+     {
+       g_debug ("(%p) Upload keys error: %s", self, error->message);
++      room_schedule_retry (self);
+     }
+   else
+     {
+@@ -334,14 +495,36 @@ ensure_encryption_keys (CmRoom *self)
+ 
+   user_list = cm_client_get_user_list (self->client);
+ 
++  /* Be sure to have the devices of everybody for a new key. Those that are
++   * known and didn't change aren't asked for again. */
++  if (self->joined_members_loaded && !self->devices_checked)
++    {
++      self->devices_checked = TRUE;
++
++      for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->joined_members)); i++)
++        {
++          g_autoptr(CmUser) user = NULL;
++
++          user = g_list_model_get_item (G_LIST_MODEL (self->joined_members), i);
++          if (!g_ptr_array_find (self->changed_users, user, NULL))
++            g_ptr_array_add (self->changed_users, g_steal_pointer (&user));
++        }
++    }
++
+   if (!self->joined_members_loaded)
+     cm_room_load_joined_members_async (self, self->enc_cancellable, NULL, NULL);
+   else if (self->changed_users->len)
+     {
++      g_autoptr(GPtrArray) changed_users = NULL;
++
++      /* The array gets changed, and more users may change in the meantime */
++      changed_users = g_steal_pointer (&self->changed_users);
++      self->changed_users = g_ptr_array_new_full (32, g_object_unref);
++
+       self->querying_keys = TRUE;
+       self->keys_claimed = FALSE;
+       g_debug ("(%p) Load user devices", self);
+-      cm_user_list_load_devices_async (user_list, self->changed_users,
++      cm_user_list_load_devices_async (user_list, changed_users,
+                                        room_load_device_keys_cb,
+                                        g_object_ref (self));
+     }
+@@ -402,7 +585,10 @@ ensure_encryption_keys (CmRoom *self)
+     {
+       if (!self->one_time_keys || !self->one_time_keys->len)
+         {
++          /* Nobody could read the message */
+           g_warning ("(%p) no keys uploaded, and no keys left to upload", self);
++          self->keys_claimed = FALSE;
++          room_fail_messages (self, "No device can receive encrypted messages");
+           return;
+         }
+ 
+@@ -451,6 +637,7 @@ cm_room_finalize (GObject *object)
+   if (self->enc_cancellable)
+     g_cancellable_cancel (self->enc_cancellable);
+   g_clear_object (&self->enc_cancellable);
++  g_clear_handle_id (&self->retry_timeout_id, g_source_remove);
+ 
+   g_hash_table_unref (self->joined_members_table);
+   g_clear_object (&self->joined_members);
+@@ -704,9 +891,7 @@ room_user_changed (CmRoom     *self,
+     {
+       guint n_items;
+ 
+-      cm_enc_rm_room_group_key (cm_client_get_enc (self->client), self);
+-
+-      self->keys_claimed = FALSE;
++      room_drop_group_key (self);
+       g_ptr_array_set_size (self->changed_users, 0);
+       g_hash_table_remove_all (self->changed_devices);
+       n_items = g_list_model_get_n_items (G_LIST_MODEL (self->joined_members));
+@@ -726,7 +911,7 @@ room_user_changed (CmRoom     *self,
+     {
+       GPtrArray *devices;
+ 
+-      devices = g_hash_table_lookup (self->changed_devices, user);
++      devices = g_hash_table_lookup (self->changed_devices, user_id);
+ 
+       if (devices)
+         {
+@@ -1263,6 +1448,10 @@ cm_room_set_status (CmRoom   *self,
+ 
+   self->room_status = status;
+ 
++  /* All we have is what the invitation told */
++  if (status == CM_STATUS_INVITE)
++    self->initial_sync_done = FALSE;
++
+   if (self->client)
+     {
+       self->db_save_pending = TRUE;
+@@ -1309,8 +1498,6 @@ cm_room_set_data (CmRoom     *self,
+ {
+   g_autoptr(GPtrArray) events = NULL;
+   JsonObject *child, *local;
+-  JsonArray *array;
+-  guint length = 0;
+   gint old_unread;
+   gboolean had_unread_messages, first_sync;
+ 
+@@ -1352,37 +1539,10 @@ cm_room_set_data (CmRoom     *self,
+   room_update_unread_messages (self, events, child, first_sync);
+   self->db_save_pending = TRUE;
+ 
+-  length = 0;
+-  array = cm_utils_json_object_get_array (object, "left");
+-
+-  if (array)
+-    length = json_array_get_length (array);
+-
+-  if (length)
+-    {
+-      CM_TRACE ("(%p) %u users left", self, length);
+-      cm_enc_rm_room_group_key (cm_client_get_enc (self->client), self);
+-    }
+-
+-  for (guint i = 0; i < length; i++)
+-    {
+-      g_autoptr(GRefString) user_id = NULL;
+-      CmRoomMember *member;
+-      const char *member_id;
+-
+-      member_id = json_array_get_string_element (array, i);
+-      user_id = g_ref_string_new_intern (member_id);
+-      member = g_hash_table_lookup (self->joined_members_table, user_id);
+-
+-      if (member)
+-        {
+-          g_hash_table_remove (self->joined_members_table, user_id);
+-          cm_utils_remove_list_item (self->joined_members, member);
+-          self->keys_claimed = FALSE;
+-        }
+-    }
+-
+-  self->initial_sync_done = TRUE;
++  /* What's known about an invitation isn't the whole state. The room may be
++   * encrypted without us knowing. */
++  if (self->room_status != CM_STATUS_INVITE)
++    self->initial_sync_done = TRUE;
+   cm_room_save (self);
+ 
+   if (old_unread != self->unread_count ||
+@@ -1679,6 +1839,23 @@ room_send_file_cb (GObject      *object,
+                           send_cb, message_task);
+ }
+ 
++static void
++room_load_state_cb (GObject      *object,
++                    GAsyncResult *result,
++                    gpointer      user_data)
++{
++  CmRoom *self = CM_ROOM (object);
++  g_autoptr(GError) error = NULL;
++
++  if (cm_room_load_finish (self, result, &error))
++    room_send_message_from_queue (self);
++  else
++    {
++      g_debug ("(%p) Load room state error: %s", self, error->message);
++      room_schedule_retry (self);
++    }
++}
++
+ static void
+ room_send_message_from_queue (CmRoom *self)
+ {
+@@ -1696,6 +1873,19 @@ room_send_message_from_queue (CmRoom *self)
+   if (self->is_sending_message || self->retry_timeout_id)
+     return;
+ 
++  /* Never send before we know whether the room is encrypted */
++  if (!self->initial_sync_done)
++    {
++      if (!self->loading_initial_sync)
++        cm_room_load_async (self, NULL, room_load_state_cb, NULL);
++      return;
++    }
++
++  /* Use a new key from time to time */
++  if (cm_room_is_encrypted (self) &&
++      cm_enc_is_room_group_key_outdated (cm_client_get_enc (self->client), self))
++    room_drop_group_key (self);
++
+   if (cm_room_is_encrypted (self) &&
+       (!cm_enc_has_room_group_key (cm_client_get_enc (self->client), self) ||
+        self->changed_users->len || !self->keys_claimed ||
+@@ -1744,22 +1934,6 @@ room_send_message_from_queue (CmRoom *self)
+                           send_cb, message_task);
+ }
+ 
+-/* todo */
+-#if 0
+-static gboolean
+-room_resend_message (gpointer user_data)
+-{
+-  CmRoom *self = user_data;
+-
+-  g_assert (CM_IS_ROOM (self));
+-
+-  self->retry_timeout_id = 0;
+-  room_send_message_from_queue (self);
+-
+-  return G_SOURCE_REMOVE;
+-}
+-#endif
+-
+ static void
+ room_accept_invite_cb (GObject      *object,
+                        GAsyncResult *result,
+@@ -3191,7 +3365,10 @@ get_joined_members_cb (GObject      *obj,
+     {
+       self->joined_members_loading = FALSE;
+       if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-        g_debug ("Error getting room members: %s", error->message);
++        {
++          g_debug ("Error getting room members: %s", error->message);
++          room_schedule_retry (self);
++        }
+       g_task_return_error (task, error);
+     }
+   else
+@@ -3200,7 +3377,18 @@ get_joined_members_cb (GObject      *obj,
+       JsonObject *joined;
+ 
+       joined = cm_utils_json_object_get_object (object, "joined");
+-      members = json_object_get_members (joined);
++      if (joined)
++        members = json_object_get_members (joined);
++
++      /* Forget those who left while we weren't told */
++      for (guint i = g_list_model_get_n_items (G_LIST_MODEL (self->joined_members)); joined && i > 0; i--)
++        {
++          g_autoptr(CmUser) user = NULL;
++
++          user = g_list_model_get_item (G_LIST_MODEL (self->joined_members), i - 1);
++          if (!json_object_has_member (joined, cm_user_get_id (user)))
++            room_remove_member (self, cm_user_get_id (user));
++        }
+ 
+       for (GList *member = members; member; member = member->next)
+         {
+@@ -3216,10 +3404,11 @@ get_joined_members_cb (GObject      *obj,
+ 
+           data = json_object_get_object_member (joined, member->data);
+           cm_user_set_json_data (user, data);
++          room_add_member (self, user);
+         }
+ 
+       /* We have to keep track of user changes only if the room is encrypted */
+-      if (cm_room_is_encrypted (self))
++      if (cm_room_is_encrypted (self) && self->changed_users->len)
+         {
+           CmDb *db;
+ 
+@@ -3310,7 +3499,7 @@ get_room_state_cb (GObject      *object,
+                    gpointer      user_data)
+ {
+   g_autoptr(GTask) task = user_data;
+-  g_autoptr(CmRoom) self = user_data;
++  CmRoom *self;
+   g_autoptr(JsonObject) root = NULL;
+   GError *error = NULL;
+   JsonArray *array;
+@@ -3484,10 +3673,7 @@ cm_room_update_user (CmRoom  *self,
+           return;
+         }
+ 
+-      g_list_store_append (self->joined_members, member);
+-      g_hash_table_insert (self->joined_members_table,
+-                           g_ref_string_acquire (user_id),
+-                           g_object_ref (member));
++      room_add_member (self, member);
+ 
+       /* Clear the name so that it will be regenerated when name is requested */
+       g_free (self->past_name);
+@@ -3521,9 +3707,10 @@ cm_room_update_user (CmRoom  *self,
+       self->past_name = g_steal_pointer (&self->generated_name);
+       g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_NAME]);
+     }
+-  else if (member_status == CM_STATUS_LEAVE)
++  else if (member_status == CM_STATUS_LEAVE ||
++           member_status == CM_STATUS_BAN)
+     {
+-      CmRoomMember *join;
++      CmRoomMember *invite;
+ 
+       /* Generate a name if it doesn't exist so that we can
+        * use it as the past name if the new name is empty
+@@ -3531,12 +3718,15 @@ cm_room_update_user (CmRoom  *self,
+       if (!self->name && !self->generated_name)
+         self->generated_name = cm_room_generate_name (self);
+ 
+-      join = g_hash_table_lookup (self->joined_members_table, user_id);
++      room_remove_member (self, user_id);
+ 
+-      if (join)
++      invite = g_hash_table_lookup (self->invited_members_table, user_id);
++      if (invite)
+         {
+-          g_hash_table_remove (self->joined_members_table, user_id);
+-          cm_utils_remove_list_item (self->joined_members, join);
++          g_object_ref (invite);
++          g_hash_table_remove (self->invited_members_table, user_id);
++          cm_utils_remove_list_item (self->invited_members, invite);
++          g_object_unref (invite);
+         }
+ 
+       /* Clear the name so that it will be regenerated when name is requested */
+diff --git a/src/events/cm-room-event.c b/src/events/cm-room-event.c
+index 4473c92..1be8098 100644
+--- a/src/events/cm-room-event.c
++++ b/src/events/cm-room-event.c
+@@ -193,10 +193,11 @@ cm_room_event_new_from_json (gpointer    room,
+       else if (g_strcmp0 (membership, "knock") == 0)
+         priv->member_status = CM_STATUS_KNOCK;
+ 
+-      if (priv->member_status == CM_STATUS_INVITE)
+-        priv->member_id = g_ref_string_new_intern (cm_event_get_state_key (CM_EVENT (self)));
+-      else
+-        priv->member_id = g_ref_string_new_intern (cm_event_get_sender_id (CM_EVENT (self)));
++      /* The sender may be somebody else, e.g. who invited or kicked the user */
++      value = cm_event_get_state_key (CM_EVENT (self));
++      if (!value || *value != '@')
++        value = cm_event_get_sender_id (CM_EVENT (self));
++      priv->member_id = g_ref_string_new_intern (value);
+     }
+   else if (type == CM_M_ROOM_TOMBSTONE)
+     {
+diff --git a/src/users/cm-user-list.c b/src/users/cm-user-list.c
+index cdfcc46..4f8e87b 100644
+--- a/src/users/cm-user-list.c
++++ b/src/users/cm-user-list.c
+@@ -114,7 +114,8 @@ device_keys_query_cb (GObject      *obj,
+ 
+           user = users->pdata[i];
+           user_id = cm_user_get_id (user);
+-          g_hash_table_insert (self->changed_users, user_id, g_object_ref (user));
++          g_hash_table_insert (self->changed_users, g_ref_string_acquire (user_id),
++                               g_object_ref (user));
+         }
+ 
+       g_debug ("(%p) Load user devices error: %s", users, error->message);
+@@ -218,7 +219,7 @@ remove_unlisted_users (CmUserList *self,
+       if (g_hash_table_contains (self->changed_users, user_id) ||
+           g_list_model_get_n_items (devices) == 0 ||
+           users == old_users ||
+-          (old_users && g_ptr_array_find (old_users, user_id, NULL)))
++          (old_users && g_ptr_array_find (old_users, user, NULL)))
+         i++;
+       else
+         g_ptr_array_remove_index (users, i);
+@@ -509,6 +510,9 @@ cm_user_list_load_devices_async (CmUserList          *self,
+   task = g_task_new (self, NULL, callback, user_data);
+   g_task_set_task_data (task, g_ptr_array_ref (users),
+                         (GDestroyNotify)g_ptr_array_unref);
++  /* For the caller to know if it fails */
++  g_object_set_data_full (G_OBJECT (task), "users", g_ptr_array_ref (users),
++                          (GDestroyNotify)g_ptr_array_unref);
+   remove_unlisted_users (self, users);
+ 
+   /* If no users left to request, return */
+diff --git a/tests/room.c b/tests/room.c
+index e5e861f..57a612b 100644
+--- a/tests/room.c
++++ b/tests/room.c
+@@ -231,6 +231,9 @@ create_room_with_client (TestServer *ts)
+   room = cm_room_new ("!room1:example.org");
+   cm_room_set_client (room, client);
+ 
++  /* The state isn't loaded before sending then */
++  room->initial_sync_done = TRUE;
++
+   return room;
+ }
+ 
+@@ -505,6 +508,115 @@ test_room_edits (void)
+ }
+ 
+ 
++static void
++add_member_event (CmRoom     *room,
++                  const char *sender,
++                  const char *target,
++                  const char *membership)
++{
++  g_autoptr(JsonObject) root = json_object_new ();
++  JsonObject *event = json_object_new ();
++  JsonObject *content = json_object_new ();
++  JsonArray *events = json_array_new ();
++
++  json_object_set_string_member (content, "membership", membership);
++  json_object_set_string_member (event, "type", "m.room.member");
++  json_object_set_string_member (event, "event_id", "$member");
++  json_object_set_string_member (event, "sender", sender);
++  json_object_set_string_member (event, "state_key", target);
++  json_object_set_object_member (event, "content", content);
++  json_array_add_object_element (events, event);
++  json_object_set_array_member (root, "events", events);
++
++  cm_room_event_list_parse_events (room->room_event, root, NULL, FALSE);
++}
++
++
++static gboolean
++is_member (CmRoom     *room,
++           const char *user_id)
++{
++  g_autoptr(GRefString) id = g_ref_string_new_intern (user_id);
++  GListModel *members = cm_room_get_joined_members (room);
++  gboolean found = FALSE;
++
++  for (guint i = 0; i < g_list_model_get_n_items (members); i++) {
++    g_autoptr(CmUser) user = g_list_model_get_item (members, i);
++
++    found = found || cm_user_get_id (user) == id;
++  }
++
++  g_assert_true (found == g_hash_table_contains (room->joined_members_table, id));
++
++  return found;
++}
++
++
++/* Who is a member gets the keys to the messages */
++static void
++test_room_members (void)
++{
++  g_autoptr(GPtrArray) events = g_ptr_array_new_with_free_func (g_object_unref);
++  g_autoptr(JsonObject) past = json_object_new ();
++  JsonArray *array = json_array_new ();
++  TestServer ts = { 0 };
++  CmRoom *room;
++
++  test_server_start (&ts);
++  room = create_room_with_client (&ts);
++
++  add_member_event (room, "@admin:b.c", "@admin:b.c", "join");
++  add_member_event (room, "@carl:b.c", "@carl:b.c", "join");
++  add_member_event (room, "@dora:b.c", "@dora:b.c", "join");
++  add_member_event (room, "@admin:b.c", "@eve:b.c", "invite");
++  g_assert_true (is_member (room, "@admin:b.c"));
++  g_assert_true (is_member (room, "@carl:b.c"));
++  g_assert_true (is_member (room, "@dora:b.c"));
++  g_assert_false (is_member (room, "@eve:b.c"));
++
++  /* Kicked and banned: it's not the admin who is gone */
++  room->keys_claimed = TRUE;
++  add_member_event (room, "@admin:b.c", "@carl:b.c", "leave");
++  g_assert_false (is_member (room, "@carl:b.c"));
++  g_assert_true (is_member (room, "@admin:b.c"));
++  g_assert_false (room->keys_claimed);
++
++  room->keys_claimed = TRUE;
++  add_member_event (room, "@admin:b.c", "@dora:b.c", "ban");
++  g_assert_false (is_member (room, "@dora:b.c"));
++  g_assert_true (is_member (room, "@admin:b.c"));
++  g_assert_false (room->keys_claimed);
++
++  /* Nobody becomes a member again because of what they wrote in the past */
++  {
++    JsonObject *event = json_object_new (), *content = json_object_new ();
++
++    json_object_set_string_member (content, "msgtype", "m.text");
++    json_object_set_string_member (content, "body", "hello");
++    json_object_set_string_member (event, "type", "m.room.message");
++    json_object_set_string_member (event, "event_id", "$old");
++    json_object_set_string_member (event, "sender", "@carl:b.c");
++    json_object_set_object_member (event, "content", content);
++    json_array_add_object_element (array, event);
++    json_object_set_array_member (past, "chunk", array);
++  }
++  cm_room_event_list_parse_events (room->room_event, past, events, TRUE);
++  g_assert_cmpuint (events->len, ==, 1);
++  g_assert_false (is_member (room, "@carl:b.c"));
++
++  /* The key is replaced if a request for the old one is running */
++  room->uploading_keys = TRUE;
++  add_member_event (room, "@admin:b.c", "@admin:b.c", "leave");
++  g_assert_true (room->keys_outdated);
++  room->uploading_keys = FALSE;
++
++  g_list_store_remove_all (G_LIST_STORE (cm_room_get_events_list (room)));
++  g_ptr_array_set_size (events, 0);
++  release_room (room);
++  test_server_stop (&ts);
++}
++
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -522,6 +634,7 @@ main (int   argc,
+   g_test_add_func ("/room/redaction/before-target", test_room_redaction_before_target);
+ 
+   g_test_add_func ("/room/send/text", test_room_send_text);
++  g_test_add_func ("/room/members", test_room_members);
+ 
+   return g_test_run ();
+ }

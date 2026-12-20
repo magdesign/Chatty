@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 12:16:41 +0200
+Subject: [PATCH 17/20] client: Don't lose room keys that were sent to us
+
+If a key verification event was invalid or cancelled the events after it
+were skipped. The server doesn't send them again, so the room keys among
+them were lost, and the messages they are for could never be decrypted.
+
+Also save the position in the sync only after everything up to it was
+handled, the keys were lost as well if the program ended in between.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-client.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/src/cm-client.c b/src/cm-client.c
+index 96d72db..f8a1e8d 100644
+--- a/src/cm-client.c
++++ b/src/cm-client.c
+@@ -2362,8 +2362,10 @@ handle_to_device (CmClient   *self,
+           /* Don't force add the event now. If the event has to be cancelled
+            * for any reason cancel it now and don't even report to the user */
+           key_event = client_find_key_verification (self, verification_event, FALSE);
++          /* The server won't tell us the following events again, and there may
++           * be room keys among them */
+           if (!key_event)
+-            return;
++            continue;
+ 
+           if (user && !cm_event_get_sender (key_event))
+             cm_event_set_sender (key_event, user);
+@@ -2373,7 +2375,7 @@ handle_to_device (CmClient   *self,
+           if (cm_olm_sas_get_cancel_code (olm_sas))
+             {
+               cm_verification_event_cancel_async (CM_VERIFICATION_EVENT (key_event), NULL, NULL, NULL);
+-              return;
++              continue;
+             }
+ 
+           /* Now add the event if not already done so */
+@@ -2647,8 +2649,6 @@ matrix_take_red_pill_cb (GObject      *obj,
+ 
+   g_free (self->next_batch);
+   self->next_batch = g_strdup (cm_utils_json_object_get_string (root, "next_batch"));
+-  client_mark_for_save (self, TRUE, -1);
+-  cm_client_save (self);
+ 
+   {
+     g_autofree char *json_str = NULL;
+@@ -2656,6 +2656,11 @@ matrix_take_red_pill_cb (GObject      *obj,
+     json_str = cm_utils_json_object_to_string (root, FALSE);
+     handle_red_pill (self, root);
+ 
++    /* Not before everything is handled: the server forgets the keys it sent
++     * once we ask for the next batch, and handling them changes our account */
++    client_mark_for_save (self, TRUE, -1);
++    cm_client_save (self);
++
+     /* update variables only after the result is locally parsed  */
+     if (self->sync_failed || !self->is_sync)
+       {

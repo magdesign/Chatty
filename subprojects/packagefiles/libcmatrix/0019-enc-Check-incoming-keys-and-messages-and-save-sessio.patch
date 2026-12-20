@@ -1,0 +1,630 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 12:16:41 +0200
+Subject: [PATCH 19/20] enc: Check incoming keys and messages, and save
+ sessions
+
+- Save Olm sessions after each message. Only their initial state was
+  saved, so after too many messages the following room keys couldn't be
+  decrypted anymore.
+- Don't take a CmOlm for an OlmSession when looking for a session.
+- Refuse room keys with a wrong session ID, so that nobody can replace the
+  keys of others, and keep the key that decrypts more messages.
+- Refuse messages that were encrypted for another room or aren't by the
+  one who made the key.
+- Know when a key has to be replaced, also after a restart.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-db.c                     |  24 +++-
+ src/cm-enc-private.h            |   3 +
+ src/cm-enc.c                    | 225 +++++++++++++++++++-------------
+ src/cm-olm-private.h            |   5 +
+ src/cm-olm.c                    |  60 +++++++++
+ src/cm-room.c                   |   4 +-
+ src/events/cm-room-event-list.c |   4 +-
+ 7 files changed, 228 insertions(+), 97 deletions(-)
+
+diff --git a/src/cm-db.c b/src/cm-db.c
+index a9c28a2..98314bb 100644
+--- a/src/cm-db.c
++++ b/src/cm-db.c
+@@ -1919,6 +1919,8 @@ db_add_session (CmDb  *self,
+     json_object_set_object_member (json, "local", json_object_new ());
+     child = cm_utils_json_object_get_object (json, "local");
+     json_object_set_string_member (child, "first_pickle", pickle);
++    if (type == SESSION_MEGOLM_V1_IN && cm_olm_get_sender_id (session))
++      json_object_set_string_member (child, "sender", cm_olm_get_sender_id (session));
+     json_str = cm_utils_json_object_to_string (json, FALSE);
+ 
+     matrix_bind_text (stmt, 10, json_str, "binding when adding session");
+@@ -2063,13 +2065,13 @@ db_lookup_session (CmDb  *self,
+ 
+   if (session_id)
+     sqlite3_prepare_v2 (self->db,
+-                        "SELECT id,pickle FROM sessions "
++                        "SELECT id,pickle,time,json_data FROM sessions "
+                         "WHERE account_id=? AND sender_key=? AND type=? "
+                         "AND session_id=? AND session_state=0",
+                         -1, &stmt, NULL);
+   else
+     sqlite3_prepare_v2 (self->db,
+-                        "SELECT id,pickle FROM sessions "
++                        "SELECT id,pickle,time,json_data FROM sessions "
+                         "WHERE account_id=? AND sender_key=? AND type=?"
+                         "AND room_id=? AND session_state=0 "
+                         "ORDER BY id DESC LIMIT 1",
+@@ -2096,7 +2098,23 @@ db_lookup_session (CmDb  *self,
+       id = sqlite3_column_int (stmt, 0);
+ 
+       if (session)
+-        g_object_set_data (G_OBJECT (session), "-cm-db-id", GINT_TO_POINTER (id));
++        {
++          g_autoptr(JsonObject) json = NULL;
++          const char *sender;
++
++          g_object_set_data (G_OBJECT (session), "-cm-db-id", GINT_TO_POINTER (id));
++          cm_olm_set_created_time (session, sqlite3_column_int64 (stmt, 2));
++
++          json = cm_utils_string_to_json_object ((const char *)sqlite3_column_text (stmt, 3));
++          sender = cm_utils_json_object_get_string (cm_utils_json_object_get_object (json, "local"),
++                                                    "sender");
++          if (type == SESSION_MEGOLM_V1_IN && sender && *sender == '@')
++            {
++              g_autoptr(GRefString) sender_id = g_ref_string_new_intern (sender);
++
++              cm_olm_set_sender_details (session, room, sender_id);
++            }
++        }
+     }
+ 
+   sqlite3_finalize (stmt);
+diff --git a/src/cm-enc-private.h b/src/cm-enc-private.h
+index 9ff1389..21a1399 100644
+--- a/src/cm-enc-private.h
++++ b/src/cm-enc-private.h
+@@ -76,6 +76,7 @@ void           cm_enc_handle_room_encrypted      (CmEnc               *self,
+                                                   JsonObject          *object);
+ char          *cm_enc_handle_join_room_encrypted (CmEnc               *self,
+                                                   CmRoom              *room,
++                                                  const char          *sender,
+                                                   JsonObject          *object);
+ JsonObject    *cm_enc_encrypt_for_chat           (CmEnc               *self,
+                                                   CmRoom              *room,
+@@ -86,6 +87,8 @@ JsonObject    *cm_enc_create_out_group_keys      (CmEnc               *self,
+                                                   gpointer            *out_session);
+ gboolean       cm_enc_has_room_group_key         (CmEnc               *self,
+                                                   CmRoom              *room);
++gboolean       cm_enc_is_room_group_key_outdated (CmEnc               *self,
++                                                  CmRoom              *room);
+ void           cm_enc_set_room_group_key         (CmEnc               *self,
+                                                   CmRoom              *room,
+                                                   gpointer             out_session);
+diff --git a/src/cm-enc.c b/src/cm-enc.c
+index 4ebd42e..3f0d2f8 100644
+--- a/src/cm-enc.c
++++ b/src/cm-enc.c
+@@ -58,7 +58,6 @@ struct _CmEnc
+    * Or any other data structure with fast lookup?
+    */
+   GHashTable *enc_files;
+-  GHashTable *in_olm_sessions;
+   GHashTable *out_olm_sessions;
+   GHashTable *in_group_sessions;
+   GHashTable *out_group_sessions;
+@@ -80,7 +79,6 @@ free_all_details (CmEnc *self)
+     olm_clear_account (self->account);
+ 
+   g_clear_pointer (&self->account, g_free);
+-  g_hash_table_remove_all (self->in_olm_sessions);
+   g_hash_table_remove_all (self->out_olm_sessions);
+   g_hash_table_remove_all (self->in_group_sessions);
+   g_hash_table_remove_all (self->out_group_sessions);
+@@ -253,7 +251,6 @@ cm_enc_finalize (GObject *object)
+   g_free (self->utility);
+ 
+   g_hash_table_unref (self->enc_files);
+-  g_hash_table_unref (self->in_olm_sessions);
+   g_hash_table_unref (self->out_olm_sessions);
+   g_hash_table_unref (self->in_group_sessions);
+   g_hash_table_unref (self->out_group_sessions);
+@@ -287,12 +284,6 @@ cm_enc_init (CmEnc *self)
+ 
+   self->enc_files = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                            g_free, cm_enc_file_info_free);
+-  /* We use hashtable of hashtables, each value of hashtable indexed with
+-     sender's curve25519 key */
+-  /* in_olm_sessions = g_hash_table_new (g_str_hash, g_str_equal, */
+-  /*                                     g_free, free_olm_session); */
+-  self->in_olm_sessions = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+-                                                 (GDestroyNotify)g_hash_table_unref);
+   self->out_olm_sessions = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                                   g_free, g_object_unref);
+   self->in_group_sessions = g_hash_table_new_full (g_str_hash, g_str_equal,
+@@ -546,7 +537,7 @@ cm_enc_verify (CmEnc      *self,
+     return FALSE;
+ 
+   signatures = json_object_dup_member (object, "signatures");
+-  non_signed = json_object_dup_member (object, "signatures");
++  non_signed = json_object_dup_member (object, "unsigned");
+   /* Remove the non signed members before verification */
+   json_object_remove_member (object, "signatures");
+   json_object_remove_member (object, "unsigned");
+@@ -845,29 +836,41 @@ cm_enc_get_device_keys_json (CmEnc *self)
+   return cm_utils_json_object_to_string (root, FALSE);
+ }
+ 
+-static gboolean
+-in_olm_matches (gpointer key,
+-                gpointer value,
+-                gpointer user_data)
++static CmOlm *
++enc_lookup_in_group_session (CmEnc      *self,
++                             const char *session_id,
++                             const char *sender_key,
++                             const char *room_id)
+ {
+-  g_autofree char *body = NULL;
+-  size_t match;
++  CmOlm *session;
+ 
+-  body = g_strdup (user_data);
+-  match = olm_matches_inbound_session (value, body, strlen (body));
++  session = g_hash_table_lookup (self->in_group_sessions, session_id);
+ 
+-  if (match == olm_error ())
+-    g_warning ("Error matching inbound session: %s", olm_session_last_error (key));
++  if (!session && self->cm_db && sender_key)
++    {
++      session = cm_db_lookup_session (self->cm_db, self->user_id,
++                                      self->device_id, session_id,
++                                      sender_key, self->pickle_key,
++                                      room_id,
++                                      SESSION_MEGOLM_V1_IN);
++
++      g_debug ("(%p) Got in group session %p from matrix db", self, session);
++
++      if (session)
++        g_hash_table_insert (self->in_group_sessions, g_strdup (session_id), session);
++    }
+ 
+-  return match == 1;
++  return session;
+ }
+ 
+ static void
+ handle_m_room_key (CmEnc      *self,
+                    JsonObject *root,
+-                   const char *sender_key)
++                   const char *sender_key,
++                   GRefString *sender)
+ {
+-  CmOlm *session;
++  g_autoptr(CmOlm) session = NULL;
++  CmOlm *old_session;
+   JsonObject *object;
+   const char *session_key, *session_id, *room_id;
+ 
+@@ -879,19 +882,39 @@ handle_m_room_key (CmEnc      *self,
+   session_id = cm_utils_json_object_get_string (object, "session_id");
+   room_id = cm_utils_json_object_get_string (object, "room_id");
+ 
+-  /* The documentation recommends to look if the session already exists */
+-  if (!session_key ||
+-      g_hash_table_lookup (self->in_group_sessions, session_id))
++  if (!session_key || !session_id || !room_id ||
++      g_strcmp0 (cm_utils_json_object_get_string (object, "algorithm"), ALGORITHM_MEGOLM) != 0)
++    return;
++
++  /* We have what we sent to ourselves */
++  if (g_strcmp0 (sender_key, self->curve_key) == 0)
+     return;
+ 
+   session = cm_olm_in_group_new (session_key, sender_key, session_id);
++  if (!session)
++    return;
++
++  /* The ID is the public key messages are signed with. Don't let anybody
++   * replace the session of somebody else. */
++  if (!cm_olm_check_session_id (session))
++    {
++      g_warning ("(%p) Got a room key with the wrong session id", self);
++      return;
++    }
++
++  /* Keep the one that decrypts more messages if we have the session already */
++  old_session = enc_lookup_in_group_session (self, session_id, sender_key, room_id);
++  if (old_session &&
++      cm_olm_get_first_known_index (old_session) <= cm_olm_get_first_known_index (session))
++    return;
++
+   g_debug ("(%p) Create new in group olm session %p", self, session);
+-  cm_olm_set_sender_details (session, room_id, self->user_id);
++  cm_olm_set_sender_details (session, room_id, sender);
+   cm_olm_set_account_details (session, self->user_id, self->device_id);
+   cm_olm_set_key (session, self->pickle_key);
+   cm_olm_set_db (session, self->cm_db);
+   cm_olm_save (session);
+-  g_hash_table_insert (self->in_group_sessions, g_strdup (session_id), session);
++  g_hash_table_insert (self->in_group_sessions, g_strdup (session_id), g_steal_pointer (&session));
+ }
+ 
+ void
+@@ -902,9 +925,8 @@ cm_enc_handle_room_encrypted (CmEnc      *self,
+   const char *algorithm, *sender_key;
+   g_autofree char *plaintext = NULL;
+   g_autofree char *body = NULL;
+-  CmOlm *session = NULL;
++  g_autoptr(CmOlm) session = NULL;
+   size_t type;
+-  gboolean force_save = FALSE;
+ 
+   g_return_if_fail (CM_IS_ENC (self));
+   g_return_if_fail (object);
+@@ -944,22 +966,11 @@ cm_enc_handle_room_encrypted (CmEnc      *self,
+ 
+   if (!session && type == OLM_MESSAGE_TYPE_PRE_KEY)
+     {
+-      GHashTable *in_olm_sessions;
+-
+-      in_olm_sessions = g_hash_table_lookup (self->in_olm_sessions, sender_key);
+-      if (in_olm_sessions)
+-        session = g_hash_table_find (in_olm_sessions, in_olm_matches, body);
+-      g_debug ("(%p) Message with pre-key received, has session: %p", self, session);
++      session = cm_olm_inbound_new (self->account, sender_key, body);
++      g_debug ("(%p) New inbound session created %p", self, session);
+ 
+-      if (!session)
+-        {
+-          session = cm_olm_inbound_new (self->account, sender_key, body);
+-          g_debug ("(%p) New inbound session created %p", self, session);
+-          cm_olm_set_db (session, self->cm_db);
+-          cm_olm_set_key (session, self->pickle_key);
+-
+-          force_save = TRUE;
+-        }
++      if (session)
++        cm_olm_set_key (session, self->pickle_key);
+     }
+ 
+   g_debug ("(%p) Handle decrypted, session: %p", self, session);
+@@ -970,6 +981,19 @@ cm_enc_handle_room_encrypted (CmEnc      *self,
+   if (!plaintext)
+     plaintext = cm_olm_decrypt (session, type, body);
+ 
++  if (!plaintext)
++    return;
++
++  /* Each message changes the session. With an outdated one too many messages
++   * would be missing at some point, and the following couldn't be decrypted. */
++  cm_olm_set_sender_details (session, NULL, sender);
++  cm_olm_set_account_details (session, self->user_id, self->device_id);
++  if (self->cm_db)
++    {
++      cm_olm_set_db (session, self->cm_db);
++      cm_olm_save (session);
++    }
++
+   {
+     g_autoptr(JsonObject) content = NULL;
+     JsonObject *data;
+@@ -997,34 +1021,8 @@ cm_enc_handle_room_encrypted (CmEnc      *self,
+         return;
+       }
+ 
+-    if (force_save)
+-      {
+-        GHashTable *in_olm_sessions;
+-        const char *id, *room_id;
+-
+-        data = cm_utils_json_object_get_object (content, "content");
+-        room_id = cm_utils_json_object_get_string (data, "room_id");
+-        in_olm_sessions = g_hash_table_lookup (self->in_olm_sessions, sender_key);
+-
+-        if (!in_olm_sessions)
+-          {
+-            in_olm_sessions = g_hash_table_new_full (g_str_hash, g_str_equal,
+-                                                     g_free, g_object_unref);
+-            g_hash_table_insert (self->in_olm_sessions, g_strdup (sender_key),
+-                                 in_olm_sessions);
+-          }
+-
+-        g_debug ("(%p) Save in olm session %p", self, session);
+-
+-        id = cm_olm_get_session_id (session);
+-        g_hash_table_insert (in_olm_sessions, g_strdup (id), session);
+-        cm_olm_set_sender_details (session, room_id, sender);
+-        cm_olm_set_account_details (session, self->user_id, self->device_id);
+-        cm_olm_save (session);
+-      }
+-
+     if (g_strcmp0 (message_type, "m.room_key") == 0)
+-      handle_m_room_key (self, content, sender_key);
++      handle_m_room_key (self, content, sender_key, sender);
+   }
+ }
+ 
+@@ -1091,10 +1089,12 @@ cm_enc_save_file_enc (CmEnc      *self,
+ char *
+ cm_enc_handle_join_room_encrypted (CmEnc      *self,
+                                    CmRoom     *room,
++                                   const char *sender,
+                                    JsonObject *object)
+ {
++  g_autoptr(JsonObject) root = NULL;
+   CmOlm *session = NULL;
+-  const char *sender_key;
++  const char *sender_key, *room_id;
+   const char *ciphertext, *session_id;
+   g_autofree char *plaintext = NULL;
+ 
+@@ -1111,24 +1111,11 @@ cm_enc_handle_join_room_encrypted (CmEnc      *self,
+     return NULL;
+ 
+   if (session_id)
+-    session = g_hash_table_lookup (self->in_group_sessions, session_id);
++    session = enc_lookup_in_group_session (self, session_id, sender_key,
++                                           cm_room_get_id (room));
+ 
+   g_debug ("(%p) Got room encrypted, room: %p. session: %p", self, room, session);
+ 
+-  if (!session && self->cm_db)
+-    {
+-      session = cm_db_lookup_session (self->cm_db, self->user_id,
+-                                      self->device_id, session_id,
+-                                      sender_key, self->pickle_key,
+-                                      cm_room_get_id (room),
+-                                      SESSION_MEGOLM_V1_IN);
+-
+-      g_debug ("(%p) Got in group session %p from matrix db", self, session);
+-
+-      if (session)
+-        g_hash_table_insert (self->in_group_sessions, g_strdup (session_id), session);
+-    }
+-
+   /* TODO bubble up invalid session error */
+   if (!session)
+     return NULL;
+@@ -1138,6 +1125,24 @@ cm_enc_handle_join_room_encrypted (CmEnc      *self,
+   if (!plaintext)
+     return NULL;
+ 
++  /* Only the one who made the session can send messages with it, whatever
++   * the server says. It's not known for sessions from older versions. */
++  if (sender && cm_olm_get_sender_id (session) &&
++      g_strcmp0 (sender, cm_olm_get_sender_id (session)) != 0)
++    {
++      g_warning ("(%p) Message is not by the sender of the key", self);
++      return NULL;
++    }
++
++  /* Nor can a message of another room be shown here */
++  root = cm_utils_string_to_json_object (plaintext);
++  room_id = cm_utils_json_object_get_string (root, "room_id");
++  if (room_id && g_strcmp0 (room_id, cm_room_get_id (room)) != 0)
++    {
++      g_warning ("(%p) Message is for another room", self);
++      return NULL;
++    }
++
+   if (strstr (plaintext, "\"key_ops\""))
+     cm_enc_save_file_enc (self, plaintext);
+ 
+@@ -1239,7 +1244,7 @@ cm_enc_create_out_group_keys (CmEnc      *self,
+       for (guint j = 0; j < key->devices->len; j++)
+         {
+           CmDevice *device;
+-          CmOlm *olm_session = NULL;
++          g_autoptr(CmOlm) olm_session = NULL;
+           char *one_time_key = NULL;
+           JsonObject *content;
+ 
+@@ -1247,10 +1252,12 @@ cm_enc_create_out_group_keys (CmEnc      *self,
+           curve_key = cm_device_get_curve_key (device);
+ 
+           one_time_key = key->keys->pdata[j];
++          if (!one_time_key || !curve_key)
++            continue;
++
+           olm_session = ma_create_olm_out_session (self, curve_key, one_time_key,
+                                                    cm_room_get_id (room));
+-
+-          if (!one_time_key || !curve_key || !olm_session)
++          if (!olm_session)
+             continue;
+ 
+           /* xxx: Do we want to store only the keys */
+@@ -1304,6 +1311,7 @@ cm_enc_create_out_group_keys (CmEnc      *self,
+             /* Now encrypt the above JSON */
+             data = cm_utils_json_object_to_string (object, FALSE);
+             encrypted = cm_olm_encrypt (olm_session, data);
++            cm_olm_save (olm_session);
+ 
+             /* Add the encrypted data as the content */
+             json_object_set_int_member (content, "type", cm_olm_get_message_type (olm_session));
+@@ -1376,6 +1384,35 @@ cm_enc_has_room_group_key (CmEnc  *self,
+   return !!session;
+ }
+ 
++/*
++ * cm_enc_is_room_group_key_outdated:
++ *
++ * Returns: %TRUE if the key of @room was used for so many messages or for
++ * such a long time that it has to be replaced
++ */
++gboolean
++cm_enc_is_room_group_key_outdated (CmEnc  *self,
++                                   CmRoom *room)
++{
++  CmOlm *session;
++
++  g_return_val_if_fail (CM_IS_ENC (self), FALSE);
++  g_return_val_if_fail (CM_IS_ROOM (room), FALSE);
++
++  if (!cm_enc_has_room_group_key (self, room))
++    return FALSE;
++
++  session = ma_enc_lookup_out_group_session (self, room, NULL);
++  if (!session)
++    return FALSE;
++
++  cm_olm_update_validity (session,
++                          cm_room_get_encryption_msg_count (room),
++                          cm_room_get_encryption_rotation_time (room));
++
++  return cm_olm_get_state (session) != OLM_STATE_USABLE;
++}
++
+ /**
+  * cm_enc_set_room_group_key:
+  * @self: A #CmEnc
+@@ -1438,13 +1475,17 @@ cm_enc_rm_room_group_key (CmEnc  *self,
+   g_return_if_fail (CM_IS_ENC (self));
+   g_return_if_fail (CM_IS_ROOM (room));
+ 
++  /* There may be one from the last time that wasn't used yet */
++  cm_enc_has_room_group_key (self, room);
++
+   session = ma_enc_lookup_out_group_session (self, room, &session_id);
+   g_debug ("(%p) Remove out group key, room: %p, session: %p", self, room, session);
+ 
+   if (session)
+     {
+       g_object_ref (session);
+-      cm_olm_set_state (session, OLM_STATE_INVALIDATED);
++      if (cm_olm_get_state (session) == OLM_STATE_USABLE)
++        cm_olm_set_state (session, OLM_STATE_INVALIDATED);
+       g_hash_table_remove (self->out_group_sessions, session_id);
+       cm_olm_save (session);
+     }
+diff --git a/src/cm-olm-private.h b/src/cm-olm-private.h
+index 15b77b6..ba4ec0a 100644
+--- a/src/cm-olm-private.h
++++ b/src/cm-olm-private.h
+@@ -50,6 +50,11 @@ CmOlm      *cm_olm_out_group_new         (const char     *sender_identity_key);
+ CmSessionType cm_olm_get_session_type    (CmOlm          *self);
+ size_t      cm_olm_get_message_index   (CmOlm          *self);
+ gint64      cm_olm_get_created_time    (CmOlm          *self);
++void        cm_olm_set_created_time    (CmOlm          *self,
++                                        gint64          created_time);
++gboolean    cm_olm_check_session_id    (CmOlm          *self);
++guint32     cm_olm_get_first_known_index (CmOlm        *self);
++GRefString *cm_olm_get_sender_id       (CmOlm          *self);
+ void        cm_olm_set_state           (CmOlm          *self,
+                                         CmOlmState      state);
+ void        cm_olm_update_validity     (CmOlm          *self,
+diff --git a/src/cm-olm.c b/src/cm-olm.c
+index 46e182c..717fcbd 100644
+--- a/src/cm-olm.c
++++ b/src/cm-olm.c
+@@ -115,6 +115,7 @@ cm_olm_finalize (GObject *object)
+   g_free (self->out_gp_session);
+ 
+   cm_utils_free_buffer (self->session_key);
++  cm_utils_free_buffer ((char *)self->current_session_key);
+   cm_utils_free_buffer (self->session_id);
+ 
+   g_clear_object (&self->cm_db);
+@@ -428,6 +429,58 @@ cm_olm_get_created_time (CmOlm *self)
+   return self->created_time;
+ }
+ 
++void
++cm_olm_set_created_time (CmOlm  *self,
++                         gint64  created_time)
++{
++  g_return_if_fail (CM_IS_OLM (self));
++
++  self->created_time = created_time;
++}
++
++/*
++ * cm_olm_check_session_id:
++ * @self: An incoming group session
++ *
++ * Returns: %TRUE if the session has the ID it's said to have
++ */
++gboolean
++cm_olm_check_session_id (CmOlm *self)
++{
++  g_autofree char *id = NULL;
++  size_t len;
++
++  g_return_val_if_fail (CM_IS_OLM (self), FALSE);
++  g_return_val_if_fail (self->in_gp_session, FALSE);
++
++  len = olm_inbound_group_session_id_length (self->in_gp_session);
++  id = g_malloc (len + 1);
++  len = olm_inbound_group_session_id (self->in_gp_session, (gpointer)id, len);
++  if (len == olm_error ())
++    return FALSE;
++  id[len] = '\0';
++
++  return g_strcmp0 (id, self->session_id) == 0;
++}
++
++/* The first message an incoming group session can decrypt */
++guint32
++cm_olm_get_first_known_index (CmOlm *self)
++{
++  g_return_val_if_fail (CM_IS_OLM (self), G_MAXUINT32);
++  g_return_val_if_fail (self->in_gp_session, G_MAXUINT32);
++
++  return olm_inbound_group_session_first_known_index (self->in_gp_session);
++}
++
++GRefString *
++cm_olm_get_sender_id (CmOlm *self)
++{
++  g_return_val_if_fail (CM_IS_OLM (self), NULL);
++
++  return self->sender_id;
++}
++
+ /**
+  * cm_olm_set_state:
+  * @self: A #CmOlm
+@@ -655,6 +708,13 @@ group_session_decrypt (CmOlm      *self,
+                                                 (gpointer)copy, strlen (copy));
+   g_free (copy);
+ 
++  if (len == olm_error ())
++    {
++      g_warning ("Error getting max length: %s",
++                 olm_inbound_group_session_last_error (self->in_gp_session));
++      return NULL;
++    }
++
+   plaintext = g_malloc (len + 1);
+   copy = g_strdup (ciphertext);
+   len = olm_group_decrypt (self->in_gp_session, (gpointer)copy, strlen (copy),
+diff --git a/src/cm-room.c b/src/cm-room.c
+index 36cac41..58dda72 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -1286,7 +1286,9 @@ cm_room_decrypt (CmRoom     *self,
+     return NULL;
+ 
+   content = cm_utils_json_object_get_object (root, "content");
+-  plain_text = cm_enc_handle_join_room_encrypted (enc, self, content);
++  plain_text = cm_enc_handle_join_room_encrypted (enc, self,
++                                                  cm_utils_json_object_get_string (root, "sender"),
++                                                  content);
+ 
+   return cm_utils_string_to_json_object (plain_text);
+ }
+diff --git a/src/events/cm-room-event-list.c b/src/events/cm-room-event-list.c
+index e7830ff..8c7490e 100644
+--- a/src/events/cm-room-event-list.c
++++ b/src/events/cm-room-event-list.c
+@@ -619,7 +619,9 @@ event_list_decrypt (CmRoomEventList *self,
+     return NULL;
+ 
+   content = cm_utils_json_object_get_object (root, "content");
+-  plain_text = cm_enc_handle_join_room_encrypted (enc, self->room, content);
++  plain_text = cm_enc_handle_join_room_encrypted (enc, self->room,
++                                                  cm_utils_json_object_get_string (root, "sender"),
++                                                  content);
+ 
+   return cm_utils_string_to_json_object (plain_text);
+ }
