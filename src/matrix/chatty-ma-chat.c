@@ -654,6 +654,65 @@ chatty_ma_chat_delete_message_async (ChattyChat          *chat,
                               g_steal_pointer (&task));
 }
 
+static void
+ma_chat_edit_message_cb (GObject      *object,
+                         GAsyncResult *result,
+                         gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  g_autofree char *edit_id = NULL;
+  GError *error = NULL;
+
+  edit_id = cm_room_edit_message_finish (CM_ROOM (object), result, &error);
+
+  /* The text changes when the edit arrives via /sync */
+  if (error)
+    g_task_return_error (task, error);
+  else
+    g_task_return_boolean (task, TRUE);
+}
+
+static void
+chatty_ma_chat_edit_message_async (ChattyChat          *chat,
+                                   ChattyMessage       *message,
+                                   const char          *text,
+                                   GAsyncReadyCallback  callback,
+                                   gpointer             user_data)
+{
+  ChattyMaChat *self = (ChattyMaChat *)chat;
+  g_autoptr(GTask) task = NULL;
+  CmEvent *event;
+
+  g_assert (CHATTY_IS_MA_CHAT (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_ma_chat_edit_message_async);
+
+  event = chatty_message_get_cm_event (message);
+  if (!event || !CM_IS_ROOM_MESSAGE_EVENT (event)) {
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                             "Message has no matrix event");
+    return;
+  }
+
+  cm_room_edit_message_async (self->cm_room, event, text, NULL,
+                              ma_chat_edit_message_cb,
+                              g_steal_pointer (&task));
+}
+
+static gboolean
+chatty_ma_chat_edit_message_finish (ChattyChat    *self,
+                                    GAsyncResult  *result,
+                                    GError       **error)
+{
+  g_assert (CHATTY_IS_CHAT (self));
+  g_assert (G_IS_TASK (result));
+  g_assert (g_task_get_source_tag (G_TASK (result)) == chatty_ma_chat_edit_message_async);
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
 static gboolean
 chatty_ma_chat_delete_message_finish (ChattyChat    *self,
                                       GAsyncResult  *result,
@@ -1006,6 +1065,8 @@ chatty_ma_chat_class_init (ChattyMaChatClass *klass)
   chat_class->set_unread_count = chatty_ma_chat_set_unread_count;
   chat_class->send_message_async = chatty_ma_chat_send_message_async;
   chat_class->send_message_finish = chatty_ma_chat_send_message_finish;
+  chat_class->edit_message_async = chatty_ma_chat_edit_message_async;
+  chat_class->edit_message_finish = chatty_ma_chat_edit_message_finish;
   chat_class->delete_message_async = chatty_ma_chat_delete_message_async;
   chat_class->delete_message_finish = chatty_ma_chat_delete_message_finish;
   chat_class->get_files_async = chatty_ma_chat_get_files_async;
@@ -1113,8 +1174,12 @@ events_list_changed_cb (ChattyMaChat *self,
 
       event = g_list_model_get_item (model, i);
 
-      if (CM_IS_ROOM_MESSAGE_EVENT (event) ||
-          cm_event_is_encrypted (event)) {
+      if (CM_IS_ROOM_MESSAGE_EVENT (event) &&
+          cm_room_message_event_is_edit (CM_ROOM_MESSAGE_EVENT (event))) {
+        /* Changes another message, there is nothing to show */
+        message = g_object_new (CHATTY_TYPE_MESSAGE, NULL);
+      } else if (CM_IS_ROOM_MESSAGE_EVENT (event) ||
+                 cm_event_is_encrypted (event)) {
         g_autoptr(ChattyMaBuddy) user = NULL;
 
         user = ma_chat_find_cm_user (self, G_LIST_MODEL (self->buddy_list),
@@ -1226,6 +1291,13 @@ chatty_ma_chat_set_data (ChattyMaChat  *self,
 
   /* Who the other one in the chat is depends on who we are */
   ma_chat_update_other_buddy (self);
+
+  /* Only the last event is loaded at start.  If that's an edit there is
+   * nothing to show in the chat list without the message it's for. */
+  if (g_list_model_get_n_items (G_LIST_MODEL (self->message_list)) &&
+      !g_list_model_get_n_items (G_LIST_MODEL (self->filtered_event_list)) &&
+      cm_room_get_status (self->cm_room) == CM_STATUS_JOIN)
+    chatty_chat_load_past_messages (CHATTY_CHAT (self), 20);
 }
 
 /**

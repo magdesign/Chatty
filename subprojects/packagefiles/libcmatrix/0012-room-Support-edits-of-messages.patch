@@ -1,0 +1,596 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 09:27:51 +0200
+Subject: [PATCH 12/13] room: Support edits of messages
+
+Edits were shown as additional messages. Apply them to the message they
+are for instead, if they are by the same sender, and add a way to edit
+own messages. As past events are loaded from the newest to the oldest,
+edits are remembered until their message is loaded.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-room.c                              |  88 ++++++++++++-
+ src/cm-room.h                              |   9 ++
+ src/events/cm-room-event-list.c            |  89 +++++++++++++
+ src/events/cm-room-message-event-private.h |   5 +
+ src/events/cm-room-message-event.c         | 145 +++++++++++++++++++++
+ src/events/cm-room-message-event.h         |   2 +
+ tests/room.c                               |  77 +++++++++++
+ 7 files changed, 414 insertions(+), 1 deletion(-)
+
+diff --git a/src/cm-room.c b/src/cm-room.c
+index 211ed42..cad16a2 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -1437,7 +1437,9 @@ send_cb (GObject      *obj,
+   else
+     {
+       cm_event_set_state (event, CM_EVENT_STATE_SENT);
+-      room_add_event_to_db (self, event);
++      /* An edit has no content to show until it's back from the server */
++      if (!cm_room_message_event_is_edit (CM_ROOM_MESSAGE_EVENT (event)))
++        room_add_event_to_db (self, event);
+ 
+       /* Set event after saving to db so that event id is not stored in db
+        * and we replace id less events when we sync, so that the event is
+@@ -1862,6 +1864,90 @@ cm_room_send_text_finish (CmRoom       *self,
+   return g_task_propagate_pointer (G_TASK (result), error);
+ }
+ 
++/**
++ * cm_room_edit_message_async:
++ * @self: The room
++ * @event: The text message to change, sent by the user
++ * @text: The new text
++ * @cancellable: (nullable): A #GCancellable
++ * @callback: The callback to run when ready
++ * @user_data: user data for @callback
++ *
++ * Change the text of a message. The text of @event changes as soon
++ * as the server tells about the edit.
++ *
++ * Run [method@Room.edit_message_finish] to get the result.
++ */
++void
++cm_room_edit_message_async (CmRoom              *self,
++                            CmEvent             *event,
++                            const char          *text,
++                            GCancellable        *cancellable,
++                            GAsyncReadyCallback  callback,
++                            gpointer             user_data)
++{
++  CmRoomMessageEvent *message;
++  CmUser *user;
++  GTask *message_task;
++
++  g_return_if_fail (CM_IS_ROOM (self));
++  g_return_if_fail (CM_IS_ROOM_MESSAGE_EVENT (event));
++  g_return_if_fail (text && *text);
++
++  message_task = g_task_new (self, cancellable, callback, user_data);
++  g_task_set_source_tag (message_task, cm_room_edit_message_async);
++
++  if (!cm_event_get_id (event) ||
++      cm_event_is_redacted (event) ||
++      cm_room_message_event_get_msg_type (CM_ROOM_MESSAGE_EVENT (event)) != CM_CONTENT_TYPE_TEXT)
++    {
++      g_task_return_new_error (message_task, CM_ERROR, CM_ERROR_INVALID_ROOM_STATE,
++                               "Message can't be edited");
++      g_object_unref (message_task);
++      return;
++    }
++
++  message = cm_room_message_event_new (CM_CONTENT_TYPE_TEXT);
++  cm_event_set_state (CM_EVENT (message), CM_EVENT_STATE_WAITING);
++  cm_room_message_event_set_edit (message, cm_event_get_id (event), text);
++  cm_event_create_txn_id (CM_EVENT (message),
++                          cm_client_pop_event_id (self->client));
++  g_task_set_task_data (message_task, message, g_object_unref);
++
++  user = room_find_user (self, cm_client_get_user_id (self->client), TRUE);
++  cm_event_set_sender (CM_EVENT (message), user);
++
++  g_debug ("(%p) Queue edit of a message, txn-id: '%s'",
++           self, cm_event_get_txn_id (CM_EVENT (message)));
++  g_queue_push_tail (self->message_queue, message_task);
++
++  room_send_message_from_queue (self);
++}
++
++/**
++ * cm_room_edit_message_finish:
++ * @self: The room
++ * @result: `GAsyncResult`
++ * @error: The return location for a recoverable error.
++ *
++ * Finishes an asynchronous operation started with [method@Room.edit_message_async].
++ *
++ * Returns: (transfer full) (nullable): The id of the edit, or %NULL on error
++ */
++char *
++cm_room_edit_message_finish (CmRoom        *self,
++                             GAsyncResult  *result,
++                             GError       **error)
++{
++  g_return_val_if_fail (CM_IS_ROOM (self), NULL);
++  g_return_val_if_fail (G_IS_TASK (result), NULL);
++  g_return_val_if_fail (!error || !*error, NULL);
++
++  g_assert (g_task_get_source_tag (G_TASK (result)) == cm_room_edit_message_async);
++
++  return g_task_propagate_pointer (G_TASK (result), error);
++}
++
+ /* Takes ownership of @message and @message_task */
+ static const char *
+ room_queue_file_message (CmRoom             *self,
+diff --git a/src/cm-room.h b/src/cm-room.h
+index b78baf1..cbb82a1 100644
+--- a/src/cm-room.h
++++ b/src/cm-room.h
+@@ -68,6 +68,15 @@ const char   *cm_room_send_text_async             (CmRoom                *self,
+ char         *cm_room_send_text_finish            (CmRoom                *self,
+                                                    GAsyncResult          *result,
+                                                    GError               **error);
++void          cm_room_edit_message_async          (CmRoom                *self,
++                                                   CmEvent               *event,
++                                                   const char            *text,
++                                                   GCancellable          *cancellable,
++                                                   GAsyncReadyCallback    callback,
++                                                   gpointer               user_data);
++char         *cm_room_edit_message_finish         (CmRoom                *self,
++                                                   GAsyncResult          *result,
++                                                   GError               **error);
+ const char   *cm_room_send_file_async             (CmRoom                *self,
+                                                    GFile                 *file,
+                                                    const char            *body,
+diff --git a/src/events/cm-room-event-list.c b/src/events/cm-room-event-list.c
+index 2d0efc9..e7830ff 100644
+--- a/src/events/cm-room-event-list.c
++++ b/src/events/cm-room-event-list.c
+@@ -48,6 +48,8 @@ struct _CmRoomEventList
+   JsonObject   *local_json;
+ 
+   GHashTable   *redacted_ids; /* key: string, value: NULL */
++  /* The last edits of messages that aren't loaded yet */
++  GHashTable   *edits; /* key: see get_edit_key(), value: CmRoomMessageEvent */
+ 
+   gboolean      save_pending;
+ };
+@@ -190,6 +192,7 @@ cm_room_event_list_finalize (GObject *object)
+ 
+   g_clear_pointer (&self->local_json, json_object_unref);
+   g_clear_pointer (&self->redacted_ids, g_hash_table_unref);
++  g_clear_pointer (&self->edits, g_hash_table_unref);
+ 
+   g_clear_weak_pointer (&self->room);
+   g_clear_weak_pointer (&self->client);
+@@ -210,6 +213,7 @@ cm_room_event_list_init (CmRoomEventList *self)
+ {
+   self->events_list = g_list_store_new (CM_TYPE_EVENT);
+   self->redacted_ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
++  self->edits = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_object_unref);
+ }
+ 
+ CmRoomEventList *
+@@ -403,6 +407,89 @@ event_list_apply_redactions (CmRoomEventList *self,
+   }
+ }
+ 
++/* Only edits by the sender of a message count, so don't let those
++ * of others get in their way */
++static char *
++get_edit_key (CmEvent    *event,
++              const char *message_id)
++{
++  return g_strconcat (message_id, " ", cm_event_get_sender_id (event), NULL);
++}
++
++/*
++ * Change the messages that are edited by the ones in @events. Past events
++ * are loaded from the newest to the oldest, so an edit usually comes before
++ * the message it's for. Remember it until then.
++ *
++ * Has to be called after @events were added to the list.
++ */
++static void
++event_list_apply_edits (CmRoomEventList *self,
++                        GPtrArray       *events)
++{
++  GListModel *model = G_LIST_MODEL (self->events_list);
++
++  for (guint i = 0; i < events->len; i++)
++    {
++      CmRoomMessageEvent *edit = g_ptr_array_index (events, i);
++      g_autofree char *key = NULL;
++      CmEvent *old_edit;
++      const char *target;
++      gboolean found = FALSE;
++
++      if (!CM_IS_ROOM_MESSAGE_EVENT (edit) ||
++          !cm_room_message_event_is_edit (edit))
++        continue;
++
++      target = cm_event_get_replaces_id (CM_EVENT (edit));
++      if (!target)
++        continue;
++
++      for (guint j = g_list_model_get_n_items (model); j > 0 && !found; j--)
++        {
++          g_autoptr(CmEvent) event = NULL;
++
++          event = g_list_model_get_item (model, j - 1);
++          if (g_strcmp0 (cm_event_get_id (event), target) != 0)
++            continue;
++
++          found = TRUE;
++          if (CM_IS_ROOM_MESSAGE_EVENT (event))
++            cm_room_message_event_apply_edit (CM_ROOM_MESSAGE_EVENT (event), edit);
++        }
++
++      if (found || cm_event_is_redacted (CM_EVENT (edit)))
++        continue;
++
++      key = get_edit_key (CM_EVENT (edit), target);
++      old_edit = g_hash_table_lookup (self->edits, key);
++      if (!old_edit ||
++          cm_event_get_time_stamp (old_edit) <= cm_event_get_time_stamp (CM_EVENT (edit)))
++        g_hash_table_insert (self->edits, g_steal_pointer (&key), g_object_ref (edit));
++    }
++
++  if (!g_hash_table_size (self->edits))
++    return;
++
++  for (guint i = 0; i < events->len; i++)
++    {
++      CmEvent *event = g_ptr_array_index (events, i);
++      g_autofree char *key = NULL;
++      CmRoomMessageEvent *edit;
++
++      if (!CM_IS_ROOM_MESSAGE_EVENT (event) || !cm_event_get_id (event))
++        continue;
++
++      key = get_edit_key (event, cm_event_get_id (event));
++      edit = g_hash_table_lookup (self->edits, key);
++      if (edit)
++        {
++          cm_room_message_event_apply_edit (CM_ROOM_MESSAGE_EVENT (event), edit);
++          g_hash_table_remove (self->edits, key);
++        }
++    }
++}
++
+ void
+ cm_room_event_list_add_events (CmRoomEventList *self,
+                                GPtrArray       *events,
+@@ -471,6 +558,8 @@ cm_room_event_list_add_events (CmRoomEventList *self,
+       g_list_store_splice (self->events_list,
+                            0, 0, reversed->pdata, reversed->len);
+     }
++
++  event_list_apply_edits (self, events);
+ }
+ 
+ void
+diff --git a/src/events/cm-room-message-event-private.h b/src/events/cm-room-message-event-private.h
+index a7a7937..bc26572 100644
+--- a/src/events/cm-room-message-event-private.h
++++ b/src/events/cm-room-message-event-private.h
+@@ -31,6 +31,11 @@ void                cm_room_message_event_set_voice     (CmRoomMessageEvent *sel
+                                                          guint               duration,
+                                                          const guint16      *waveform,
+                                                          guint               n_waveform);
++void                cm_room_message_event_set_edit      (CmRoomMessageEvent *self,
++                                                         const char         *event_id,
++                                                         const char         *text);
++void                cm_room_message_event_apply_edit    (CmRoomMessageEvent *self,
++                                                         CmRoomMessageEvent *edit);
+ GFile              *cm_room_message_event_get_file      (CmRoomMessageEvent *self);
+ 
+ 
+diff --git a/src/events/cm-room-message-event.c b/src/events/cm-room-message-event.c
+index 970bf1b..2ba9fcc 100644
+--- a/src/events/cm-room-message-event.c
++++ b/src/events/cm-room-message-event.c
+@@ -34,6 +34,13 @@ struct _CmRoomMessageEvent
+   char           *mxc_uri;
+   char           *mime_type;    /* Only set for files that are sent */
+ 
++  /* For edits: the text that replaces the one of another message */
++  char           *new_body;
++  char           *edits_id;     /* Only set for edits that are sent */
++  /* For messages that were edited */
++  gint64          edit_time;
++  gboolean        edited;
++
+   /* For voice messages that are sent */
+   GArray         *waveform;
+   guint           duration;     /* milliseconds */
+@@ -110,6 +117,18 @@ room_message_add_file_info (CmRoomMessageEvent *self,
+   json_object_set_object_member (root, "info", child);
+ }
+ 
++static JsonObject *
++room_message_get_relation_json (CmRoomMessageEvent *self)
++{
++  JsonObject *child;
++
++  child = json_object_new ();
++  json_object_set_string_member (child, "rel_type", "m.replace");
++  json_object_set_string_member (child, "event_id", self->edits_id);
++
++  return child;
++}
++
+ static JsonObject *
+ room_message_generate_json (CmRoomMessageEvent *self,
+                             CmRoom             *room)
+@@ -151,6 +170,23 @@ room_message_generate_json (CmRoomMessageEvent *self,
+             g_warn_if_reached ();
+         }
+     }
++  else if (self->edits_id)
++    {
++      g_autofree char *fallback = NULL;
++      JsonObject *child;
++
++      /* For clients that don't know edits */
++      fallback = g_strconcat ("* ", self->new_body, NULL);
++      json_object_set_string_member (root, "msgtype", "m.text");
++      json_object_set_string_member (root, "body", fallback);
++
++      child = json_object_new ();
++      json_object_set_string_member (child, "msgtype", "m.text");
++      json_object_set_string_member (child, "body", self->new_body);
++      json_object_set_object_member (root, "m.new_content", child);
++      json_object_set_object_member (root, "m.relates_to",
++                                     room_message_get_relation_json (self));
++    }
+   else
+     {
+       json_object_set_string_member (root, "msgtype", "m.text");
+@@ -181,6 +217,10 @@ room_message_generate_json (CmRoomMessageEvent *self,
+       json_object_unref (object);
+       object = cm_enc_encrypt_for_chat (cm_client_get_enc (client),
+                                         room, text);
++      /* The server has to know the relation, so it's not encrypted */
++      if (object && self->edits_id)
++        json_object_set_object_member (object, "m.relates_to",
++                                       room_message_get_relation_json (self));
+       return object;
+     }
+   else
+@@ -233,6 +273,8 @@ cm_room_message_event_finalize (GObject *object)
+   g_free (self->body);
+   g_free (self->mxc_uri);
+   g_free (self->mime_type);
++  g_free (self->new_body);
++  g_free (self->edits_id);
+   g_free (self->file_path);
+   g_clear_object (&self->file);
+   g_clear_pointer (&self->waveform, g_array_unref);
+@@ -320,6 +362,9 @@ cm_room_message_event_new_from_json (JsonObject *root)
+ 	self->mxc_uri = cm_utils_json_object_dup_string (file, "url");
+     }
+ 
++  child = cm_utils_json_object_get_object (child, "m.new_content");
++  self->new_body = g_strdup (cm_utils_json_object_get_string (child, "body"));
++
+   return CM_ROOM_EVENT (self);
+ }
+ 
+@@ -409,6 +454,106 @@ cm_room_message_event_set_file (CmRoomMessageEvent *self,
+     self->type = CM_CONTENT_TYPE_AUDIO;
+ }
+ 
++/*
++ * cm_room_message_event_set_edit:
++ * @self: A message of type %CM_CONTENT_TYPE_TEXT
++ * @event_id: The id of the message to change
++ * @text: The new text of that message
++ *
++ * Make this an edit of another message, to be sent.
++ */
++void
++cm_room_message_event_set_edit (CmRoomMessageEvent *self,
++                                const char         *event_id,
++                                const char         *text)
++{
++  g_return_if_fail (CM_IS_ROOM_MESSAGE_EVENT (self));
++  g_return_if_fail (self->type == CM_CONTENT_TYPE_TEXT);
++  g_return_if_fail (event_id && *event_id);
++  g_return_if_fail (text && *text);
++
++  g_set_str (&self->edits_id, event_id);
++  g_set_str (&self->new_body, text);
++}
++
++/**
++ * cm_room_message_event_is_edit:
++ * @self: The message
++ *
++ * Whether the message only changes the text of another one. It's applied to
++ * that message if it's in the list of events, and shouldn't be shown itself.
++ *
++ * Returns: %TRUE if the message is an edit
++ */
++gboolean
++cm_room_message_event_is_edit (CmRoomMessageEvent *self)
++{
++  g_return_val_if_fail (CM_IS_ROOM_MESSAGE_EVENT (self), FALSE);
++
++  return self->edits_id ||
++    (self->new_body && cm_event_get_replaces_id (CM_EVENT (self)));
++}
++
++/**
++ * cm_room_message_event_get_edited:
++ * @self: The message
++ *
++ * Whether the sender changed the text of the message. #CmEvent::updated
++ * is emitted when that happens.
++ *
++ * Returns: %TRUE if the message was edited
++ */
++gboolean
++cm_room_message_event_get_edited (CmRoomMessageEvent *self)
++{
++  g_return_val_if_fail (CM_IS_ROOM_MESSAGE_EVENT (self), FALSE);
++
++  return self->edited;
++}
++
++/*
++ * cm_room_message_event_apply_edit:
++ * @self: The message to change
++ * @edit: An edit of @self, see cm_room_message_event_is_edit()
++ *
++ * Take the text of @edit, unless it's older than the current one or not by
++ * the sender of @self.
++ */
++void
++cm_room_message_event_apply_edit (CmRoomMessageEvent *self,
++                                  CmRoomMessageEvent *edit)
++{
++  gint64 edit_time;
++
++  g_return_if_fail (CM_IS_ROOM_MESSAGE_EVENT (self));
++  g_return_if_fail (CM_IS_ROOM_MESSAGE_EVENT (edit));
++
++  if (cm_event_is_redacted (CM_EVENT (self)) ||
++      cm_event_is_redacted (CM_EVENT (edit)) ||
++      !edit->new_body)
++    return;
++
++  if (self->type != CM_CONTENT_TYPE_TEXT &&
++      self->type != CM_CONTENT_TYPE_EMOTE &&
++      self->type != CM_CONTENT_TYPE_NOTICE)
++    return;
++
++  /* Nobody may change the messages of others */
++  if (!cm_event_get_sender_id (CM_EVENT (self)) ||
++      g_strcmp0 (cm_event_get_sender_id (CM_EVENT (self)),
++                 cm_event_get_sender_id (CM_EVENT (edit))) != 0)
++    return;
++
++  edit_time = cm_event_get_time_stamp (CM_EVENT (edit));
++  if (edit_time < self->edit_time)
++    return;
++
++  self->edit_time = edit_time;
++  self->edited = TRUE;
++  g_set_str (&self->body, edit->new_body);
++  g_signal_emit_by_name (self, "updated");
++}
++
+ /*
+  * cm_room_message_event_set_voice:
+  * @self: A message of type %CM_CONTENT_TYPE_AUDIO
+diff --git a/src/events/cm-room-message-event.h b/src/events/cm-room-message-event.h
+index c539e8b..a85e615 100644
+--- a/src/events/cm-room-message-event.h
++++ b/src/events/cm-room-message-event.h
+@@ -29,6 +29,8 @@ G_DECLARE_FINAL_TYPE (CmRoomMessageEvent, cm_room_message_event, CM, ROOM_MESSAG
+ CmContentType       cm_room_message_event_get_msg_type    (CmRoomMessageEvent   *self);
+ const char         *cm_room_message_event_get_body        (CmRoomMessageEvent    *self);
+ const char         *cm_room_message_event_get_file_path   (CmRoomMessageEvent    *self);
++gboolean            cm_room_message_event_is_edit         (CmRoomMessageEvent    *self);
++gboolean            cm_room_message_event_get_edited      (CmRoomMessageEvent    *self);
+ void                cm_room_message_event_get_file_async  (CmRoomMessageEvent    *self,
+                                                            GCancellable          *cancellable,
+                                                            GFileProgressCallback  progress_callback,
+diff --git a/tests/room.c b/tests/room.c
+index 106132d..e5e861f 100644
+--- a/tests/room.c
++++ b/tests/room.c
+@@ -429,12 +429,89 @@ test_room_redaction_before_target (void)
+ }
+ 
+ 
++static CmEvent *
++add_message (CmRoom     *room,
++             const char *id,
++             const char *sender,
++             const char *body,
++             const char *edits,
++             gint64      time,
++             gboolean    past)
++{
++  g_autoptr(GPtrArray) events = NULL;
++  g_autoptr(JsonObject) root = NULL;
++  JsonObject *content, *child;
++
++  content = json_object_new ();
++  json_object_set_string_member (content, "msgtype", "m.text");
++  json_object_set_string_member (content, "body", body);
++  if (edits)
++    {
++      child = json_object_new ();
++      json_object_set_string_member (child, "msgtype", "m.text");
++      json_object_set_string_member (child, "body", body);
++      json_object_set_object_member (content, "m.new_content", child);
++      child = json_object_new ();
++      json_object_set_string_member (child, "rel_type", "m.replace");
++      json_object_set_string_member (child, "event_id", edits);
++      json_object_set_object_member (content, "m.relates_to", child);
++    }
++
++  root = json_object_new ();
++  json_object_set_string_member (root, "type", "m.room.message");
++  json_object_set_string_member (root, "event_id", id);
++  json_object_set_string_member (root, "sender", sender);
++  json_object_set_int_member (root, "origin_server_ts", time);
++  json_object_set_object_member (root, "content", content);
++
++  events = g_ptr_array_new_full (1, g_object_unref);
++  g_ptr_array_add (events, cm_room_event_new_from_json (room, root, NULL));
++  cm_room_add_events (room, events, !past);
++
++  /* The room has a reference */
++  return g_ptr_array_index (events, 0);
++}
++
++
++static void
++test_room_edits (void)
++{
++  CmRoom *room = cm_room_new ("some-room-id");
++  CmRoomMessageEvent *message, *edit;
++
++  message = CM_ROOM_MESSAGE_EVENT (add_message (room, "$1", "@a:b.c", "one", NULL, 11, FALSE));
++  g_assert_false (cm_room_message_event_is_edit (message));
++  g_assert_false (cm_room_message_event_get_edited (message));
++
++  edit = CM_ROOM_MESSAGE_EVENT (add_message (room, "$2", "@a:b.c", "two", "$1", 13, FALSE));
++  g_assert_true (cm_room_message_event_is_edit (edit));
++  g_assert_true (cm_room_message_event_get_edited (message));
++  g_assert_cmpstr (cm_room_message_event_get_body (message), ==, "two");
++
++  /* Neither older edits nor those of others count */
++  add_message (room, "$3", "@a:b.c", "old", "$1", 12, FALSE);
++  add_message (room, "$4", "@x:b.c", "forged", "$1", 14, FALSE);
++  g_assert_cmpstr (cm_room_message_event_get_body (message), ==, "two");
++
++  /* Edits of messages that are loaded later, the newest first */
++  add_message (room, "$12", "@a:b.c", "newest", "$10", 9, TRUE);
++  add_message (room, "$13", "@x:b.c", "forged", "$10", 10, TRUE);
++  add_message (room, "$11", "@a:b.c", "newer", "$10", 8, TRUE);
++  message = CM_ROOM_MESSAGE_EVENT (add_message (room, "$10", "@a:b.c", "first", NULL, 7, TRUE));
++  g_assert_true (cm_room_message_event_get_edited (message));
++  g_assert_cmpstr (cm_room_message_event_get_body (message), ==, "newest");
++
++  g_object_unref (room);
++}
++
++
+ int
+ main (int   argc,
+       char *argv[])
+ {
+   g_test_init (&argc, &argv, NULL);
+ 
++  g_test_add_func ("/cm-room/edits", test_room_edits);
+   g_test_add_func ("/room/new", test_room_new);
+   g_test_add_func ("/room/new-from-json", test_room_new_from_json);
+   g_test_add_func ("/room/redact/uri", test_room_redact_uri);

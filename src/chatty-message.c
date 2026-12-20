@@ -159,10 +159,26 @@ message_apply_redaction (ChattyMessage *self)
 static void
 message_event_updated_cb (ChattyMessage *self)
 {
+  CmRoomMessageEvent *event;
+
   g_assert (CHATTY_IS_MESSAGE (self));
 
-  if (self->cm_event && cm_event_is_redacted (self->cm_event))
+  if (!self->cm_event)
+    return;
+
+  if (cm_event_is_redacted (self->cm_event)) {
     message_apply_redaction (self);
+    return;
+  }
+
+  if (!CM_IS_ROOM_MESSAGE_EVENT (self->cm_event))
+    return;
+
+  event = CM_ROOM_MESSAGE_EVENT (self->cm_event);
+  if (cm_room_message_event_get_edited (event)) {
+    chatty_message_set_edited (self, TRUE);
+    chatty_message_set_text (self, cm_room_message_event_get_body (event));
+  }
 }
 
 ChattyMessage *
@@ -271,6 +287,13 @@ chatty_message_new_from_event (ChattyItem *user,
 
   self->cm_event = g_object_ref (event);
   self->user = g_object_ref (user);
+
+  if (CM_IS_ROOM_MESSAGE_EVENT (event)) {
+    self->edited = cm_room_message_event_get_edited ((gpointer)event);
+    /* The server has to know the message, it got no id otherwise */
+    self->can_edit = direction == CHATTY_DIRECTION_OUT && cm_event_get_id (event) &&
+      cm_room_message_event_get_msg_type ((gpointer)event) == CM_CONTENT_TYPE_TEXT;
+  }
 
   /* Content of redacted events must not be shown */
   if (cm_event_is_redacted (event))
