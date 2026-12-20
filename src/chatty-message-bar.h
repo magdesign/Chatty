@@ -25,5 +25,7 @@ void     chatty_message_bar_set_db      (ChattyMessageBar *self,
                                          ChattyHistory    *history);
 void     chatty_message_bar_set_chat    (ChattyMessageBar *self,
                                          ChattyChat       *chat);
+void     chatty_message_bar_add_quote   (ChattyMessageBar *self,
+                                         const char       *text);
 
 G_END_DECLS

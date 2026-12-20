@@ -255,6 +255,42 @@ test_message_row_delete (void)
 }
 
 static void
+test_message_row_quote (void)
+{
+  ChattyProtocol protocols[] = {
+    CHATTY_PROTOCOL_MMS_SMS, CHATTY_PROTOCOL_MMS,
+    CHATTY_PROTOCOL_XMPP, CHATTY_PROTOCOL_MATRIX,
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS (protocols); i++) {
+    g_autoptr(ChattyMessage) message = NULL;
+    g_autoptr(ChattyMessage) empty = NULL;
+    g_autoptr(ChattyMessage) requested = NULL;
+    GtkWidget *row;
+
+    message = chatty_message_new (NULL, "hello", "id", 0, CHATTY_MESSAGE_TEXT,
+                                  i % 2 ? CHATTY_DIRECTION_IN : CHATTY_DIRECTION_OUT,
+                                  CHATTY_STATUS_SENT);
+    row = g_object_ref_sink (chatty_message_row_new (message, protocols[i], FALSE));
+    g_assert_true (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->quote_button));
+    g_signal_connect (row, "quote-requested", G_CALLBACK (delete_requested_cb), &requested);
+    gtk_widget_activate_action (row, "win.quote-message", NULL);
+    g_assert_true (requested == message);
+
+    /* Nothing left to quote */
+    chatty_message_set_redacted (message);
+    g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->quote_button));
+    g_object_unref (row);
+
+    empty = chatty_message_new (NULL, "", "id2", 0, CHATTY_MESSAGE_IMAGE,
+                                CHATTY_DIRECTION_IN, CHATTY_STATUS_RECEIVED);
+    row = g_object_ref_sink (chatty_message_row_new (empty, protocols[i], FALSE));
+    g_assert_false (gtk_widget_get_visible (CHATTY_MESSAGE_ROW (row)->quote_button));
+    g_object_unref (row);
+  }
+}
+
+static void
 test_message_row_redacted (void)
 {
   g_autoptr(ChattyMessage) message = NULL;
@@ -299,6 +335,7 @@ main (int   argc,
   g_test_add_func ("/message-row/redacted", test_message_row_redacted);
   g_test_add_func ("/message-row/delete", test_message_row_delete);
   g_test_add_func ("/message-row/edit", test_message_row_edit);
+  g_test_add_func ("/message-row/quote", test_message_row_quote);
 
   return g_test_run ();
 }

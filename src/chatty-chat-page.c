@@ -438,6 +438,17 @@ chat_page_edit_requested_cb (ChattyChatPage *self,
   adw_dialog_present (dialog, GTK_WIDGET (self));
 }
 
+static void
+chat_page_quote_requested_cb (ChattyChatPage *self,
+                              ChattyMessage  *message)
+{
+  g_assert (CHATTY_IS_CHAT_PAGE (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  chatty_message_bar_add_quote (CHATTY_MESSAGE_BAR (self->message_bar),
+                                chatty_message_get_text (message));
+}
+
 static GtkWidget *
 chat_page_message_row_new (ChattyMessage  *message,
                            ChattyChatPage *self)
@@ -457,6 +468,9 @@ chat_page_message_row_new (ChattyMessage  *message,
                            self, G_CONNECT_SWAPPED);
   g_signal_connect_object (row, "edit-requested",
                            G_CALLBACK (chat_page_edit_requested_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (row, "quote-requested",
+                           G_CALLBACK (chat_page_quote_requested_cb),
                            self, G_CONNECT_SWAPPED);
 
   return GTK_WIDGET (row);

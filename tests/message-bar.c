@@ -421,6 +421,69 @@ test_leave (Fixture       *fixture,
   g_assert_cmpint (other->n_sent, ==, 0);
 }
 
+static char *
+get_text (ChattyMessageBar *bar)
+{
+  char *text;
+
+  g_object_get (bar->message_buffer, "text", &text, NULL);
+
+  return text;
+}
+
+static void
+assert_quote (ChattyMessageBar *bar,
+              const char       *before,
+              const char       *quoted,
+              const char       *expected)
+{
+  g_autofree char *text = NULL;
+
+  gtk_text_buffer_set_text (GTK_TEXT_BUFFER (bar->message_buffer), before, -1);
+  chatty_message_bar_add_quote (bar, quoted);
+  text = get_text (bar);
+  g_assert_cmpstr (text, ==, expected);
+}
+
+static void
+test_quote (Fixture       *fixture,
+            gconstpointer  unused)
+{
+  ChattyMessageBar *bar = fixture->bar;
+  GtkTextBuffer *buffer = GTK_TEXT_BUFFER (bar->message_buffer);
+  g_autofree char *text = NULL;
+  GtkTextIter iter;
+
+  assert_quote (bar, "", "hello", "> hello\n");
+  g_assert_true (gtk_widget_get_visible (bar->send_message_button));
+  /* The answer goes below */
+  gtk_text_buffer_insert_at_cursor (buffer, "hi", -1);
+  text = get_text (bar);
+  g_assert_cmpstr (text, ==, "> hello\nhi");
+
+  assert_quote (bar, "", "one\n\ntwo\n", "> one\n>\n> two\n");
+  /* Percent signs and markup are text */
+  assert_quote (bar, "", "100%s <b>ä</b>", "> 100%s <b>ä</b>\n");
+  /* Old quotes are left out, unless there is nothing else */
+  assert_quote (bar, "", "> old\n> older\n\nnew", "> new\n");
+  assert_quote (bar, "", "> old", "> > old\n");
+  /* Nothing to quote */
+  assert_quote (bar, "", " \n", "");
+  assert_quote (bar, "", NULL, "");
+
+  /* Text that's there already stays */
+  gtk_text_buffer_set_text (buffer, "firstlast", -1);
+  gtk_text_buffer_get_iter_at_offset (buffer, &iter, strlen ("first"));
+  gtk_text_buffer_place_cursor (buffer, &iter);
+  chatty_message_bar_add_quote (bar, "hello");
+  g_free (text);
+  text = get_text (bar);
+  g_assert_cmpstr (text, ==, "first\n> hello\nlast");
+
+  /* The draft has to be saved before the history gets closed */
+  wait_ms (SAVE_TIMEOUT + 200);
+}
+
 int
 main (int   argc,
       char *argv[])
@@ -441,6 +504,7 @@ main (int   argc,
   ADD ("delete", test_delete);
   ADD ("send-again", test_send_again);
   ADD ("leave", test_leave);
+  ADD ("quote", test_quote);
 
   return g_test_run ();
 }

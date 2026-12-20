@@ -1065,3 +1065,64 @@ chatty_message_bar_set_db (ChattyMessageBar *self,
 
   g_set_object (&self->history, history);
 }
+
+/**
+ * chatty_message_bar_add_quote:
+ * @self: A #ChattyMessageBar
+ * @text: The text of the message to quote
+ *
+ * Put a quote of @text where the cursor is, for the user to write an answer
+ * below. A quote is made of lines that start with ">", which works with
+ * every protocol. What @text quotes itself is left out.
+ */
+void
+chatty_message_bar_add_quote (ChattyMessageBar *self,
+                              const char       *text)
+{
+  g_autoptr(GString) quote = NULL;
+  g_auto(GStrv) lines = NULL;
+  g_autofree char *stripped = NULL;
+  GtkTextBuffer *buffer;
+  GtkTextIter iter;
+  gboolean has_own_text = FALSE, skip_empty = TRUE;
+
+  g_return_if_fail (CHATTY_IS_MESSAGE_BAR (self));
+
+  stripped = g_strstrip (g_strdup (text ? text : ""));
+  if (!*stripped)
+    return;
+
+  lines = g_strsplit (stripped, "\n", -1);
+  for (guint i = 0; lines[i]; i++)
+    if (*lines[i] != '>' && *g_strchomp (lines[i]))
+      has_own_text = TRUE;
+
+  quote = g_string_new (NULL);
+  buffer = GTK_TEXT_BUFFER (self->message_buffer);
+  gtk_text_buffer_get_iter_at_mark (buffer, &iter, gtk_text_buffer_get_insert (buffer));
+  if (!gtk_text_iter_starts_line (&iter))
+    g_string_append_c (quote, '\n');
+
+  for (guint i = 0; lines[i]; i++) {
+    if (has_own_text && *lines[i] == '>')
+      continue;
+
+    /* The empty lines between an old quote and the answer to it */
+    if (skip_empty && !*lines[i])
+      continue;
+
+    skip_empty = FALSE;
+    g_string_append (quote, *lines[i] ? "> " : ">");
+    g_string_append (quote, lines[i]);
+    g_string_append_c (quote, '\n');
+  }
+
+  gtk_text_buffer_begin_user_action (buffer);
+  gtk_text_buffer_insert (buffer, &iter, quote->str, -1);
+  gtk_text_buffer_place_cursor (buffer, &iter);
+  gtk_text_buffer_end_user_action (buffer);
+
+  gtk_text_view_scroll_mark_onscreen (GTK_TEXT_VIEW (self->message_input),
+                                      gtk_text_buffer_get_insert (buffer));
+  gtk_widget_grab_focus (self->message_input);
+}

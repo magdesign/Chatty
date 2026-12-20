@@ -45,6 +45,7 @@ struct _ChattyMessageRow
 
   GtkWidget  *popover;
   GtkWidget  *delete_button;
+  GtkWidget  *quote_button;
   GtkWidget  *edit_button;
 
   GBinding   *name_binding;
@@ -63,6 +64,7 @@ G_DEFINE_TYPE (ChattyMessageRow, chatty_message_row, GTK_TYPE_LIST_BOX_ROW)
 enum {
   DELETE_REQUESTED,
   EDIT_REQUESTED,
+  QUOTE_REQUESTED,
   N_SIGNALS
 };
 
@@ -334,6 +336,32 @@ chatty_message_row_edit_message (GtkWidget  *widget,
   g_signal_emit (self, signals[EDIT_REQUESTED], 0, self->message);
 }
 
+static void
+chatty_message_row_quote_message (GtkWidget  *widget,
+                                  const char *action_name,
+                                  GVariant   *param)
+{
+  ChattyMessageRow *self = CHATTY_MESSAGE_ROW (widget);
+
+  g_assert (CHATTY_IS_MESSAGE_ROW (self));
+
+  /* The focus moves to the message bar, so the menu has to be gone before */
+  gtk_popover_popdown (GTK_POPOVER (self->popover));
+  g_signal_emit (self, signals[QUOTE_REQUESTED], 0, self->message);
+}
+
+static void
+message_row_update_quote (ChattyMessageRow *self)
+{
+  const char *text = chatty_message_get_text (self->message);
+  gboolean can_quote;
+
+  can_quote = text && *text && !chatty_message_is_redacted (self->message);
+
+  gtk_widget_set_visible (self->quote_button, can_quote);
+  gtk_widget_action_set_enabled (GTK_WIDGET (self), "win.quote-message", can_quote);
+}
+
 /* The chat tells which of the own messages can be edited */
 static void
 message_row_update_edit (ChattyMessageRow *self)
@@ -451,6 +479,7 @@ message_row_update_message (ChattyMessageRow *self)
 
   message_row_update_delete (self);
   message_row_update_edit (self);
+  message_row_update_quote (self);
 
   chatty_message_row_update_footer (self);
 
@@ -528,6 +557,21 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
                   G_TYPE_NONE, 1,
                   CHATTY_TYPE_MESSAGE);
 
+  /**
+   * ChattyMessageRow::quote-requested:
+   * @self: A #ChattyMessageRow
+   * @message: The #ChattyMessage the user wants to quote
+   *
+   * Emitted when the user asks to quote the message of the row.
+   */
+  signals[QUOTE_REQUESTED] =
+    g_signal_new ("quote-requested",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0, NULL, NULL, NULL,
+                  G_TYPE_NONE, 1,
+                  CHATTY_TYPE_MESSAGE);
+
   gtk_widget_class_set_template_from_resource (widget_class,
                                                "/sm/puri/Chatty/"
                                                "ui/chatty-message-row.ui");
@@ -536,6 +580,7 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, author_label);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, popover);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, delete_button);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, quote_button);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, edit_button);
 
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, message_content);
@@ -548,6 +593,7 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
 
   gtk_widget_class_install_action (widget_class, "win.copy-text", NULL, chatty_message_row_copy_message_text);
   gtk_widget_class_install_action (widget_class, "win.delete-message", NULL, chatty_message_row_delete_message);
+  gtk_widget_class_install_action (widget_class, "win.quote-message", NULL, chatty_message_row_quote_message);
   gtk_widget_class_install_action (widget_class, "win.edit-message", NULL, chatty_message_row_edit_message);
 }
 
