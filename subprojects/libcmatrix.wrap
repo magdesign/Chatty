@@ -17,4 +17,5 @@ diff_files =
   libcmatrix/0011-room-message-event-Tell-the-type-and-size-of-files-t.patch,
   libcmatrix/0012-room-Support-edits-of-messages.patch,
   libcmatrix/0013-room-Tell-if-there-are-unread-messages.patch,
-  libcmatrix/0014-room-Allow-to-mention-users-in-messages.patch
+  libcmatrix/0014-room-Allow-to-mention-users-in-messages.patch,
+  libcmatrix/0015-client-Don-t-get-stuck-when-the-IDs-of-one-time-keys.patch

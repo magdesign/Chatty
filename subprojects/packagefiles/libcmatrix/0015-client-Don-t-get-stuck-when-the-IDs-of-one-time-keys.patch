@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 11:36:48 +0200
+Subject: [PATCH 15/16] client: Don't get stuck when the IDs of one time keys
+ are in use
+
+New one time keys were only saved when the next sync was done. If the
+program ended before that, the following keys got the same IDs, which the
+server refuses. As that was tried again and again, there were no new keys
+anymore, and others couldn't start encrypted sessions once the server ran
+out of them.
+
+Save the keys before they are uploaded. If the IDs are in use anyway, go
+on with the next ones.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-client.c | 37 ++++++++++++++++++++++++++++++++-----
+ 1 file changed, 32 insertions(+), 5 deletions(-)
+
+diff --git a/src/cm-client.c b/src/cm-client.c
+index 2ed026f..96d72db 100644
+--- a/src/cm-client.c
++++ b/src/cm-client.c
+@@ -130,6 +130,8 @@ struct _CmClient
+ 
+   gboolean        is_self_change;
+   gboolean        save_client_pending;
++  /* How many one time keys the server asked for */
++  size_t          missing_keys;
+   gboolean        save_secret_pending;
+   gboolean        is_saving_client;
+   gboolean        is_saving_secret;
+@@ -2096,6 +2098,18 @@ room_loaded_cb (GObject      *obj,
+   cm_room_load_finish (room, result, &error);
+ }
+ 
++static void
++client_create_one_time_keys (CmClient *self)
++{
++  g_debug ("(%p) Generating %" G_GSIZE_FORMAT " onetime keys", self, self->missing_keys);
++  cm_enc_create_one_time_keys (self->cm_enc, self->missing_keys);
++  self->key = cm_enc_get_one_time_keys_json (self->cm_enc);
++
++  /* Once the server has the keys we must not forget them, e.g. if the program
++   * ends before the next sync is done. The next ones would get the same IDs. */
++  client_mark_for_save (self, TRUE, -1);
++}
++
+ static gboolean
+ handle_one_time_keys (CmClient   *self,
+                       JsonObject *object)
+@@ -2113,17 +2127,16 @@ handle_one_time_keys (CmClient   *self,
+   /* If we don't have enough onetime keys add some */
+   if (count < limit)
+     {
++      self->missing_keys = limit - count;
++
+       /* First, get all already created keys */
+       if (!self->key)
+         self->key = cm_enc_get_one_time_keys_json (self->cm_enc);
+ 
+       /* If we got no keys, create new ones and get them */
+       if (!self->key)
+-        {
+-          g_debug ("(%p) Generating %" G_GSIZE_FORMAT " onetime keys", self, limit - count);
+-          cm_enc_create_one_time_keys (self->cm_enc, limit - count);
+-          self->key = cm_enc_get_one_time_keys_json (self->cm_enc);
+-        }
++        client_create_one_time_keys (self);
++
+       matrix_upload_key (self);
+ 
+       return TRUE;
+@@ -2150,6 +2163,20 @@ upload_key_cb (GObject      *obj,
+ 
+   if (!error) {
+     cm_enc_publish_one_time_keys (self->cm_enc);
++    client_mark_for_save (self, TRUE, -1);
++  } else if (error->domain == CM_ERROR && self->missing_keys &&
++             strstr (error->message, "already exists")) {
++    /* The server has other keys with these IDs, which were lost here. It will
++     * never take ours, so continue with the next IDs. There is no error code
++     * for that. */
++    g_message ("(%p) The IDs of %" G_GSIZE_FORMAT " one time keys are in use, trying the next ones",
++               self, self->missing_keys);
++    cm_enc_publish_one_time_keys (self->cm_enc);
++    client_create_one_time_keys (self);
++    if (self->key) {
++      matrix_upload_key (self);
++      return;
++    }
+   } else {
+     self->sync_failed = TRUE;
+     handle_matrix_glitches (self, error);
