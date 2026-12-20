@@ -1,0 +1,610 @@
+From ea1dce58d562585078e7fcadbc2928717ef72d21 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 17:26:07 +0200
+Subject: [PATCH] Read messages of bridges, and collect reactions
+
+Bridges encrypt what they send in the name of the users of the other
+network with the device of their bot. Such messages were dropped since
+"enc: Check incoming keys and messages, and save sessions", as their sender
+isn't who gave us the key. Decrypt them again, and tell who the key is
+from with cm_event_get_key_owner(), so that it can be shown: a server can
+pass off the message of one member as that of another the same way.
+
+Reactions (m.reaction) were stored, and nothing else. Give them to the
+event they are for, see cm_event_get_reactions(), also when they arrive
+before it, as it happens when loading past events. Load them from the
+database too. Those that are redacted were taken back.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/cm-db.c                     |  10 ++-
+ src/cm-enc-private.h            |   3 +-
+ src/cm-enc.c                    |  37 ++++++---
+ src/cm-room.c                   |   4 +-
+ src/events/cm-event-private.h   |   5 ++
+ src/events/cm-event.c           | 143 ++++++++++++++++++++++++++++++++
+ src/events/cm-event.h           |   3 +
+ src/events/cm-room-event-list.c | 118 ++++++++++++++++++++++++--
+ 8 files changed, 298 insertions(+), 25 deletions(-)
+
+diff --git a/src/cm-db.c b/src/cm-db.c
+index 19335a2..b7c122f 100644
+--- a/src/cm-db.c
++++ b/src/cm-db.c
+@@ -217,7 +217,8 @@ db_get_past_room_events (CmDb   *self,
+                       /* from room */
+                       "WHERE room_events.room_id = ?2 AND room_events.sorted_id <= ?3 "
+                       /* Limit to messages to room events until chatty has better events support */
+-                      "AND (room_events.event_type = ?4 OR room_events.event_type = ?5) "
++                      "AND (room_events.event_type = ?4 OR room_events.event_type = ?5 "
++                      "     OR room_events.event_type = ?7) "
+                       "ORDER BY room_events.sorted_id DESC, room_events.id DESC LIMIT ?6",
+                       -1, &stmt, NULL);
+ 
+@@ -227,6 +228,8 @@ db_get_past_room_events (CmDb   *self,
+   matrix_bind_int (stmt, 4, CM_M_ROOM_MESSAGE, "binding when loading past events");
+   matrix_bind_int (stmt, 5, CM_M_ROOM_ENCRYPTED, "binding when loading past events");
+   matrix_bind_int (stmt, 6, max_count, "binding when loading past events");
++  /* Reactions are shown at the message they are for */
++  matrix_bind_int (stmt, 7, CM_M_REACTION, "binding when loading past events");
+ 
+   while (sqlite3_step (stmt) == SQLITE_ROW)
+     {
+@@ -252,6 +255,9 @@ db_get_past_room_events (CmDb   *self,
+       cm_event_set_key_from_backup (CM_EVENT (cm_event),
+                                     cm_utils_json_object_get_bool (cm_utils_json_object_get_object (json, "local"),
+                                                                    "key_from_backup"));
++      cm_event_set_key_owner (CM_EVENT (cm_event),
++                              cm_utils_json_object_get_string (cm_utils_json_object_get_object (json, "local"),
++                                                               "key_owner"));
+       state = db_event_state_from_int (sqlite3_column_int (stmt, 1));
+       cm_event_set_state (CM_EVENT (cm_event), state);
+ 
+@@ -2716,6 +2722,8 @@ db_event_to_json_str (CmEvent *event)
+     json_object_set_string_member (local, "txnid", cm_event_get_txn_id (event));
+   if (cm_event_is_key_from_backup (event))
+     json_object_set_boolean_member (local, "key_from_backup", TRUE);
++  if (cm_event_get_key_owner (event))
++    json_object_set_string_member (local, "key_owner", cm_event_get_key_owner (event));
+   if (json_object_get_size (local))
+     json_object_set_object_member (object, "local", g_steal_pointer (&local));
+ 
+diff --git a/src/cm-enc-private.h b/src/cm-enc-private.h
+index 1945cdd..4e3ac73 100644
+--- a/src/cm-enc-private.h
++++ b/src/cm-enc-private.h
+@@ -79,13 +79,14 @@ void           cm_enc_handle_room_encrypted      (CmEnc               *self,
+                                                   JsonObject          *object);
+ char          *cm_enc_handle_join_room_encrypted (CmEnc               *self,
+                                                   CmRoom              *room,
+-                                                  const char          *sender,
+                                                   JsonObject          *object);
+ gboolean       cm_enc_import_room_key            (CmEnc               *self,
+                                                   const char          *room_id,
+                                                   const char          *session_id,
+                                                   const char          *version,
+                                                   JsonObject          *object);
++const char    *cm_enc_get_session_owner          (CmEnc               *self,
++                                                  const char          *session_id);
+ gboolean       cm_enc_is_session_from_backup     (CmEnc               *self,
+                                                   const char          *session_id);
+ JsonObject    *cm_enc_encrypt_for_chat           (CmEnc               *self,
+diff --git a/src/cm-enc.c b/src/cm-enc.c
+index 9461991..f4673f7 100644
+--- a/src/cm-enc.c
++++ b/src/cm-enc.c
+@@ -1126,6 +1126,31 @@ cm_enc_import_room_key (CmEnc      *self,
+   return TRUE;
+ }
+ 
++/*
++ * Who gave us the key of that session, %NULL if it's not known (sessions
++ * from older versions, or from the backup).
++ *
++ * Bridges encrypt with the device of their bot what they send in the name of
++ * the users of the other network, so this can differ from the sender of a
++ * message without anything being wrong. But a server can also pass off the
++ * message of one member as that of another this way, so tell the user.
++ */
++const char *
++cm_enc_get_session_owner (CmEnc      *self,
++                          const char *session_id)
++{
++  CmOlm *session;
++
++  g_return_val_if_fail (CM_IS_ENC (self), NULL);
++
++  if (!session_id)
++    return NULL;
++
++  session = g_hash_table_lookup (self->in_group_sessions, session_id);
++
++  return session ? cm_olm_get_sender_id (session) : NULL;
++}
++
+ /* Whether the last event of that session was decrypted with a key from the backup */
+ gboolean
+ cm_enc_is_session_from_backup (CmEnc      *self,
+@@ -1315,7 +1340,6 @@ cm_enc_save_file_enc (CmEnc      *self,
+ char *
+ cm_enc_handle_join_room_encrypted (CmEnc      *self,
+                                    CmRoom     *room,
+-                                   const char *sender,
+                                    JsonObject *object)
+ {
+   g_autoptr(JsonObject) root = NULL;
+@@ -1351,16 +1375,7 @@ cm_enc_handle_join_room_encrypted (CmEnc      *self,
+   if (!plaintext)
+     return NULL;
+ 
+-  /* Only the one who made the session can send messages with it, whatever
+-   * the server says. It's not known for sessions from older versions. */
+-  if (sender && cm_olm_get_sender_id (session) &&
+-      g_strcmp0 (sender, cm_olm_get_sender_id (session)) != 0)
+-    {
+-      g_warning ("(%p) Message is not by the sender of the key", self);
+-      return NULL;
+-    }
+-
+-  /* Nor can a message of another room be shown here */
++  /* A message of another room can't be shown here */
+   root = cm_utils_string_to_json_object (plaintext);
+   room_id = cm_utils_json_object_get_string (root, "room_id");
+   if (room_id && g_strcmp0 (room_id, cm_room_get_id (room)) != 0)
+diff --git a/src/cm-room.c b/src/cm-room.c
+index ec49d06..948db00 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -1475,9 +1475,7 @@ cm_room_decrypt (CmRoom     *self,
+     return NULL;
+ 
+   content = cm_utils_json_object_get_object (root, "content");
+-  plain_text = cm_enc_handle_join_room_encrypted (enc, self,
+-                                                  cm_utils_json_object_get_string (root, "sender"),
+-                                                  content);
++  plain_text = cm_enc_handle_join_room_encrypted (enc, self, content);
+ 
+   return cm_utils_string_to_json_object (plain_text);
+ }
+diff --git a/src/events/cm-event-private.h b/src/events/cm-event-private.h
+index 8b74def..e6367ef 100644
+--- a/src/events/cm-event-private.h
++++ b/src/events/cm-event-private.h
+@@ -57,6 +57,11 @@ const char   *cm_event_get_sender_device_id (CmEvent    *self);
+ gboolean      cm_event_has_encrypted_content (CmEvent       *self);
+ void          cm_event_set_key_from_backup (CmEvent         *self,
+                                             gboolean         from_backup);
++void          cm_event_set_key_owner       (CmEvent         *self,
++                                            const char      *user_id);
++const char   *cm_event_get_reaction_target_id (CmEvent      *self);
++void          cm_event_add_reaction        (CmEvent         *self,
++                                            CmEvent         *reaction);
+ gboolean      cm_event_is_decrypted          (CmEvent       *self);
+ 
+ char         *cm_event_get_json_str       (CmEvent      *self,
+diff --git a/src/events/cm-event.c b/src/events/cm-event.c
+index 7865efd..5c8b035 100644
+--- a/src/events/cm-event.c
++++ b/src/events/cm-event.c
+@@ -37,6 +37,12 @@ typedef struct
+   CmEventState   event_state;
+   gboolean       redacted;
+   gboolean       key_from_backup;
++  char          *key_owner;
++  /* For reactions: the event it's for and what it says, mostly an emoji */
++  char          *reaction_target_id;
++  char          *reaction_key;
++  /* The reactions to this event */
++  GPtrArray     *reactions;
+ } CmEventPrivate;
+ 
+ G_DEFINE_TYPE_WITH_PRIVATE (CmEvent, cm_event, G_TYPE_OBJECT)
+@@ -66,6 +72,17 @@ event_parse_relations (CmEvent    *self,
+   /* m.replace */
+   type = cm_utils_json_object_get_string (child, "rel_type");
+   value = cm_utils_json_object_get_string (child, "event_id");
++
++  /* m.annotation: a reaction. The relation is never encrypted. */
++  if (g_strcmp0 (type, "m.annotation") == 0 && value &&
++      cm_utils_json_object_get_string (child, "key") &&
++      g_strcmp0 (cm_utils_json_object_get_string (root, "type"),
++                 event_type_string (CM_M_REACTION)) == 0)
++    {
++      g_set_str (&priv->reaction_target_id, value);
++      g_set_str (&priv->reaction_key, cm_utils_json_object_get_string (child, "key"));
++      return;
++    }
+   if (g_strcmp0 (type, "m.replace") == 0)
+     g_set_str (&priv->replaces_event_id, value);
+   if (priv->replaces_event_id)
+@@ -139,6 +156,10 @@ cm_event_finalize (GObject *object)
+   g_free (priv->transaction_id);
+   g_free (priv->verification_key);
+   g_free (priv->state_key);
++  g_free (priv->key_owner);
++  g_free (priv->reaction_target_id);
++  g_free (priv->reaction_key);
++  g_clear_pointer (&priv->reactions, g_ptr_array_unref);
+   g_clear_pointer (&priv->encrypted_json, json_object_unref);
+   g_clear_pointer (&priv->json, json_object_unref);
+ 
+@@ -674,6 +695,38 @@ cm_event_is_key_from_backup (CmEvent *self)
+   return priv->key_from_backup;
+ }
+ 
++void
++cm_event_set_key_owner (CmEvent    *self,
++                        const char *user_id)
++{
++  CmEventPrivate *priv = cm_event_get_instance_private (self);
++
++  g_return_if_fail (CM_IS_EVENT (self));
++
++  g_set_str (&priv->key_owner, user_id);
++}
++
++/**
++ * cm_event_get_key_owner:
++ * @self: A #CmEvent
++ *
++ * Get who encrypted the event, if that's not its sender. That's so for what a
++ * bridge sends in the name of the users of another network: it encrypts with
++ * the device of its bot. Otherwise the server may be passing off the message
++ * of one member of the room as that of another.
++ *
++ * Returns: (nullable): The ID of the user, %NULL if it's the sender or not known
++ */
++const char *
++cm_event_get_key_owner (CmEvent *self)
++{
++  CmEventPrivate *priv = cm_event_get_instance_private (self);
++
++  g_return_val_if_fail (CM_IS_EVENT (self), NULL);
++
++  return priv->key_owner;
++}
++
+ /**
+  * cm_event_get_time_stamp:
+  * @self: A #CmEvent
+@@ -763,3 +816,93 @@ cm_event_get_api_url (CmEvent  *self,
+ 
+   return CM_EVENT_GET_CLASS (self)->get_api_url (self, room);
+ }
++
++/**
++ * cm_event_get_reaction_key:
++ * @self: A #CmEvent
++ *
++ * Get what a reaction (`m.reaction`) says, mostly an emoji.
++ *
++ * Returns: (nullable): The reaction, %NULL if @self isn't one
++ */
++const char *
++cm_event_get_reaction_key (CmEvent *self)
++{
++  CmEventPrivate *priv = cm_event_get_instance_private (self);
++
++  g_return_val_if_fail (CM_IS_EVENT (self), NULL);
++
++  return priv->reaction_key;
++}
++
++const char *
++cm_event_get_reaction_target_id (CmEvent *self)
++{
++  CmEventPrivate *priv = cm_event_get_instance_private (self);
++
++  g_return_val_if_fail (CM_IS_EVENT (self), NULL);
++
++  return priv->reaction_target_id;
++}
++
++static void
++event_reaction_updated_cb (CmEvent *self)
++{
++  g_signal_emit (self, signals[UPDATED], 0);
++}
++
++/*
++ * Add @reaction to the reactions to @self, if it's not there yet.
++ * Emits #CmEvent::updated, also later when @reaction gets redacted.
++ */
++void
++cm_event_add_reaction (CmEvent *self,
++                       CmEvent *reaction)
++{
++  CmEventPrivate *priv = cm_event_get_instance_private (self);
++  const char *id;
++
++  g_return_if_fail (CM_IS_EVENT (self));
++  g_return_if_fail (CM_IS_EVENT (reaction));
++  g_return_if_fail (reaction != self);
++
++  if (!priv->reactions)
++    priv->reactions = g_ptr_array_new_with_free_func (g_object_unref);
++
++  id = cm_event_get_id (reaction);
++  for (guint i = 0; i < priv->reactions->len; i++)
++    {
++      CmEvent *event = priv->reactions->pdata[i];
++
++      if (event == reaction ||
++          (id && g_strcmp0 (id, cm_event_get_id (event)) == 0))
++        return;
++    }
++
++  g_ptr_array_add (priv->reactions, g_object_ref (reaction));
++  g_signal_connect_object (reaction, "updated",
++                           G_CALLBACK (event_reaction_updated_cb),
++                           self, G_CONNECT_SWAPPED);
++  g_signal_emit (self, signals[UPDATED], 0);
++}
++
++/**
++ * cm_event_get_reactions:
++ * @self: A #CmEvent
++ *
++ * Get the reactions to @self that are known so far, in no certain order.
++ * Use cm_event_get_reaction_key() and cm_event_get_sender() on them, and
++ * skip those that are redacted: they were taken back. #CmEvent::updated
++ * is emitted when they change.
++ *
++ * Returns: (transfer none) (nullable) (element-type CmEvent): The reactions
++ */
++GPtrArray *
++cm_event_get_reactions (CmEvent *self)
++{
++  CmEventPrivate *priv = cm_event_get_instance_private (self);
++
++  g_return_val_if_fail (CM_IS_EVENT (self), NULL);
++
++  return priv->reactions;
++}
+diff --git a/src/events/cm-event.h b/src/events/cm-event.h
+index ca9a94b..aef85fe 100644
+--- a/src/events/cm-event.h
++++ b/src/events/cm-event.h
+@@ -44,6 +44,9 @@ CmEventType   cm_event_get_m_type        (CmEvent      *self);
+ CmEventState  cm_event_get_state         (CmEvent      *self);
+ gint64        cm_event_get_time_stamp    (CmEvent      *self);
+ gboolean      cm_event_is_key_from_backup  (CmEvent             *self);
++const char   *cm_event_get_key_owner       (CmEvent             *self);
++const char   *cm_event_get_reaction_key    (CmEvent             *self);
++GPtrArray    *cm_event_get_reactions       (CmEvent             *self);
+ gboolean      cm_event_is_encrypted      (CmEvent      *self);
+ gboolean      cm_event_is_redacted       (CmEvent      *self);
+ 
+diff --git a/src/events/cm-room-event-list.c b/src/events/cm-room-event-list.c
+index bf399dd..db8d74e 100644
+--- a/src/events/cm-room-event-list.c
++++ b/src/events/cm-room-event-list.c
+@@ -50,6 +50,8 @@ struct _CmRoomEventList
+   GHashTable   *redacted_ids; /* key: string, value: NULL */
+   /* The last edits of messages that aren't loaded yet */
+   GHashTable   *edits; /* key: see get_edit_key(), value: CmRoomMessageEvent */
++  /* The reactions to events that aren't loaded yet */
++  GHashTable   *reactions; /* key: event ID, value: GPtrArray of CmEvent */
+ 
+   gboolean      save_pending;
+ };
+@@ -193,6 +195,7 @@ cm_room_event_list_finalize (GObject *object)
+   g_clear_pointer (&self->local_json, json_object_unref);
+   g_clear_pointer (&self->redacted_ids, g_hash_table_unref);
+   g_clear_pointer (&self->edits, g_hash_table_unref);
++  g_clear_pointer (&self->reactions, g_hash_table_unref);
+ 
+   g_clear_weak_pointer (&self->room);
+   g_clear_weak_pointer (&self->client);
+@@ -214,6 +217,8 @@ cm_room_event_list_init (CmRoomEventList *self)
+   self->events_list = g_list_store_new (CM_TYPE_EVENT);
+   self->redacted_ids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+   self->edits = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_object_unref);
++  self->reactions = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
++                                           (GDestroyNotify)g_ptr_array_unref);
+ }
+ 
+ CmRoomEventList *
+@@ -490,6 +495,76 @@ event_list_apply_edits (CmRoomEventList *self,
+     }
+ }
+ 
++/*
++ * Give the reactions in @events to the events they are for. As with edits,
++ * the reaction usually comes first when past events are loaded, so keep it
++ * until its event shows up.
++ *
++ * Has to be called after @events were added to the list.
++ */
++static void
++event_list_apply_reactions (CmRoomEventList *self,
++                            GPtrArray       *events)
++{
++  GListModel *model = G_LIST_MODEL (self->events_list);
++
++  for (guint i = 0; i < events->len; i++)
++    {
++      CmEvent *reaction = g_ptr_array_index (events, i);
++      GPtrArray *waiting;
++      const char *target;
++      gboolean found = FALSE;
++
++      target = cm_event_get_reaction_target_id (reaction);
++      if (!target || cm_event_is_redacted (reaction))
++        continue;
++
++      for (guint j = g_list_model_get_n_items (model); j > 0 && !found; j--)
++        {
++          g_autoptr(CmEvent) event = NULL;
++
++          event = g_list_model_get_item (model, j - 1);
++          if (event == reaction ||
++              g_strcmp0 (cm_event_get_id (event), target) != 0)
++            continue;
++
++          found = TRUE;
++          cm_event_add_reaction (event, reaction);
++        }
++
++      if (found)
++        continue;
++
++      waiting = g_hash_table_lookup (self->reactions, target);
++      if (!waiting)
++        {
++          waiting = g_ptr_array_new_with_free_func (g_object_unref);
++          g_hash_table_insert (self->reactions, g_strdup (target), waiting);
++        }
++      g_ptr_array_add (waiting, g_object_ref (reaction));
++    }
++
++  if (!g_hash_table_size (self->reactions))
++    return;
++
++  for (guint i = 0; i < events->len; i++)
++    {
++      CmEvent *event = g_ptr_array_index (events, i);
++      GPtrArray *waiting;
++      const char *id;
++
++      id = cm_event_get_id (event);
++      waiting = id ? g_hash_table_lookup (self->reactions, id) : NULL;
++      if (!waiting)
++        continue;
++
++      for (guint j = 0; j < waiting->len; j++)
++        if (waiting->pdata[j] != event)
++          cm_event_add_reaction (event, waiting->pdata[j]);
++      g_hash_table_remove (self->reactions, id);
++    }
++}
++
+ void
+ cm_room_event_list_add_events (CmRoomEventList *self,
+                                GPtrArray       *events,
+@@ -560,6 +635,7 @@ cm_room_event_list_add_events (CmRoomEventList *self,
+     }
+ 
+   event_list_apply_edits (self, events);
++  event_list_apply_reactions (self, events);
+ }
+ 
+ void
+@@ -604,10 +680,11 @@ cm_room_event_list_set_local_json (CmRoomEventList *self,
+ static JsonObject *
+ event_list_decrypt (CmRoomEventList *self,
+                     JsonObject      *root,
+-                    gboolean        *from_backup)
++                    gboolean        *from_backup,
++                    const char     **key_owner)
+ {
+   g_autofree char *plain_text = NULL;
+-  const char *session_id;
++  const char *session_id, *sender, *owner;
+   JsonObject *content;
+   CmClient *client;
+   CmEnc *enc;
+@@ -615,6 +692,7 @@ event_list_decrypt (CmRoomEventList *self,
+   g_assert (CM_IS_ROOM_EVENT_LIST (self));
+ 
+   *from_backup = FALSE;
++  *key_owner = NULL;
+   client = cm_room_get_client (self->room);
+   enc = cm_client_get_enc (client);
+ 
+@@ -623,12 +701,18 @@ event_list_decrypt (CmRoomEventList *self,
+ 
+   content = cm_utils_json_object_get_object (root, "content");
+   session_id = cm_utils_json_object_get_string (content, "session_id");
+-  plain_text = cm_enc_handle_join_room_encrypted (enc, self->room,
+-                                                  cm_utils_json_object_get_string (root, "sender"),
+-                                                  content);
++  plain_text = cm_enc_handle_join_room_encrypted (enc, self->room, content);
+ 
+   if (plain_text)
+-    *from_backup = cm_enc_is_session_from_backup (enc, session_id);
++    {
++      *from_backup = cm_enc_is_session_from_backup (enc, session_id);
++
++      /* The key of somebody else than the sender, eg: of the bot of a bridge */
++      sender = cm_utils_json_object_get_string (root, "sender");
++      owner = cm_enc_get_session_owner (enc, session_id);
++      if (owner && g_strcmp0 (owner, sender) != 0)
++        *key_owner = owner;
++    }
+   else if (session_id && *session_id &&
+            cm_utils_json_object_get_string (content, "ciphertext"))
+     cm_client_request_room_key (client, cm_room_get_id (self->room), session_id);
+@@ -646,6 +730,7 @@ event_list_decrypt_event (CmRoomEventList *self,
+   g_autoptr(JsonObject) decrypted = NULL;
+   JsonObject *content;
+   CmEvent *new_event;
++  const char *key_owner;
+   gboolean from_backup;
+ 
+   if (!cm_event_is_encrypted (event) || cm_event_is_decrypted (event) ||
+@@ -658,14 +743,26 @@ event_list_decrypt_event (CmRoomEventList *self,
+       g_strcmp0 (cm_utils_json_object_get_string (content, "session_id"), session_id) != 0)
+     return NULL;
+ 
+-  decrypted = event_list_decrypt (self, encrypted, &from_backup);
++  decrypted = event_list_decrypt (self, encrypted, &from_backup, &key_owner);
+   if (!decrypted)
+     return NULL;
+ 
+   new_event = CM_EVENT (cm_room_event_new_from_json (self->room, decrypted, encrypted));
+   cm_event_set_key_from_backup (new_event, from_backup);
++  cm_event_set_key_owner (new_event, key_owner);
+   cm_event_set_state (new_event, cm_event_get_state (event));
+-  cm_event_set_sender (new_event, cm_event_get_sender (event));
++  /* Events from the database get their sender when they are added */
++  if (cm_event_get_sender (event))
++    cm_event_set_sender (new_event, cm_event_get_sender (event));
++
++  /* Keep the reactions it got while it couldn't be read */
++  if (cm_event_get_reactions (event))
++    {
++      GPtrArray *reactions = cm_event_get_reactions (event);
++
++      for (guint i = 0; i < reactions->len; i++)
++        cm_event_add_reaction (new_event, reactions->pdata[i]);
++    }
+ 
+   return new_event;
+ }
+@@ -750,6 +847,7 @@ cm_room_event_list_retry_decrypt (CmRoomEventList *self,
+ 
+   g_debug ("(%p) Decrypted %u more events", self->room, changed->len);
+   event_list_apply_edits (self, changed);
++  event_list_apply_reactions (self, changed);
+   cm_db_update_decrypted_events (cm_client_get_db (cm_room_get_client (self->room)),
+                                  self->room, changed);
+ }
+@@ -794,6 +892,7 @@ cm_room_event_list_parse_events (CmRoomEventList *self,
+       CmUser *user;
+       const char *value;
+       CmEventType type;
++      const char *key_owner = NULL;
+       gboolean encrypted = FALSE, from_backup = FALSE;
+ 
+       child = json_array_get_object_element (array, i);
+@@ -801,7 +900,7 @@ cm_room_event_list_parse_events (CmRoomEventList *self,
+       if (g_strcmp0 (cm_utils_json_object_get_string (child, "type"),
+                      "m.room.encrypted") == 0)
+         {
+-          decrypted = event_list_decrypt (self, child, &from_backup);
++          decrypted = event_list_decrypt (self, child, &from_backup, &key_owner);
+           encrypted = TRUE;
+         }
+ 
+@@ -813,6 +912,7 @@ cm_room_event_list_parse_events (CmRoomEventList *self,
+           continue;
+         }
+       cm_event_set_key_from_backup (event, from_backup);
++      cm_event_set_key_owner (event, key_owner);
+ 
+       value = cm_event_get_sender_id (event);
+       user = cm_room_find_user (self->room, cm_event_get_sender_id (event), TRUE);
+-- 
+2.55.0
+

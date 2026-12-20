@@ -51,6 +51,7 @@ void                chatty_message_set_can_edit    (ChattyMessage      *self,
 gboolean            chatty_message_get_can_delete  (ChattyMessage      *self);
 void                chatty_message_set_can_delete  (ChattyMessage      *self,
                                                     gboolean            can_delete);
+char               *chatty_message_get_reactions   (ChattyMessage      *self);
 gboolean            chatty_message_get_edited      (ChattyMessage      *self);
 void                chatty_message_set_edited      (ChattyMessage      *self,
                                                     gboolean            edited);

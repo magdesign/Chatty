@@ -21,6 +21,8 @@ Released December 2026
     of the account.
   - Upload a fallback key for when all others are used
   - Decrypt messages when their key arrives late, and own ones after a restart
+  - Show the reactions to messages
+  - Read encrypted messages of bridges again, and tell who encrypted them
 
 chatty 0.9.0~rc1
 ----------------

@@ -40,6 +40,7 @@ struct _ChattyMessageRow
   GtkWidget  *message_body;
 
   GtkWidget  *footer_label;
+  GtkWidget  *reactions_label;
   GtkWidget  *error_label;
 
   GtkWidget  *content;
@@ -201,7 +202,7 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
   g_autofree char *footer = NULL;
   gboolean is_restored;
   CmEvent *event;
-  const char *status_str = "", *time_signal, *error_text;
+  const char *status_str = "", *time_signal, *error_text, *key_owner;
   ChattyMsgStatus status;
   time_t time_stamp;
 
@@ -210,6 +211,7 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
 
   event = chatty_message_get_cm_event (self->message);
   is_restored = event && cm_event_is_key_from_backup (event);
+  key_owner = event ? cm_event_get_key_owner (event) : NULL;
 
   /* Always tell when it's not certain who wrote the message */
   if (self->force_hide_footer && !is_restored) {
@@ -250,6 +252,18 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
 
     /* TRANSLATORS: The message was decrypted with a key from the key backup */
     footer = g_strconcat (_("From backup"), " · ", old_footer, NULL);
+  }
+
+  /* Encrypted by somebody else than the sender, as bridges do with their bot */
+  if (key_owner) {
+    g_autofree char *old_footer = g_steal_pointer (&footer);
+    g_autofree char *owner = g_markup_escape_text (key_owner, -1);
+    g_autofree char *via = NULL;
+
+    /* TRANSLATORS: %s is the ID of the user (mostly the bot of a bridge)
+     * who encrypted the message in the name of its sender */
+    via = g_strdup_printf (_("Via %s"), owner);
+    footer = g_strconcat (via, " · ", old_footer, NULL);
   }
 
   gtk_label_set_markup (GTK_LABEL (self->footer_label), footer);
@@ -484,6 +498,16 @@ message_row_update_text (ChattyMessageRow *self)
 }
 
 static void
+message_row_update_reactions (ChattyMessageRow *self)
+{
+  g_autofree char *reactions = NULL;
+
+  reactions = chatty_message_get_reactions (self->message);
+  gtk_label_set_text (GTK_LABEL (self->reactions_label), reactions ? reactions : "");
+  gtk_widget_set_visible (self->reactions_label, reactions && *reactions);
+}
+
+static void
 message_row_update_message (ChattyMessageRow *self)
 {
   g_assert (CHATTY_IS_MESSAGE_ROW (self));
@@ -497,6 +521,7 @@ message_row_update_message (ChattyMessageRow *self)
   message_row_update_delete (self);
   message_row_update_edit (self);
   message_row_update_quote (self);
+  message_row_update_reactions (self);
 
   chatty_message_row_update_footer (self);
 
@@ -621,6 +646,7 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, message_title);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, message_body);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, footer_label);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, reactions_label);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageRow, error_label);
 
   gtk_widget_class_install_action (widget_class, "win.copy-text", NULL, chatty_message_row_copy_message_text);

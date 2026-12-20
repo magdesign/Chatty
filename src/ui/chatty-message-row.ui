@@ -109,6 +109,26 @@
           </object>
         </child>
 
+        <!-- The reactions to the message -->
+        <child>
+          <object class="GtkLabel" id="reactions_label">
+            <property name="visible">0</property>
+            <property name="margin-start">3</property>
+            <property name="margin-end">3</property>
+            <property name="margin-top">2</property>
+            <property name="wrap">1</property>
+            <property name="wrap-mode">word-char</property>
+            <property name="xalign" bind-source="footer_label" bind-property="xalign" bind-flags="sync-create"/>
+            <style>
+              <class name="message_reactions"/>
+            </style>
+            <layout>
+              <property name="column">1</property>
+              <property name="row">2</property>
+            </layout>
+          </object>
+        </child>
+
         <!-- Message footer -->
         <child>
           <object class="GtkLabel" id="footer_label">
@@ -125,7 +145,7 @@
             </style>
             <layout>
               <property name="column">1</property>
-              <property name="row">2</property>
+              <property name="row">3</property>
             </layout>
           </object>
         </child>
@@ -146,7 +166,7 @@
             </style>
             <layout>
               <property name="column">1</property>
-              <property name="row">3</property>
+              <property name="row">4</property>
             </layout>
           </object>
         </child>

@@ -156,6 +156,18 @@ message_apply_redaction (ChattyMessage *self)
   g_signal_emit (self, signals[UPDATED], 0);
 }
 
+static int
+message_compare_event_time (gconstpointer a,
+                            gconstpointer b)
+{
+  gint64 time_a, time_b;
+
+  time_a = cm_event_get_time_stamp ((CmEvent *)a);
+  time_b = cm_event_get_time_stamp ((CmEvent *)b);
+
+  return (time_a > time_b) - (time_a < time_b);
+}
+
 static void
 message_event_updated_cb (ChattyMessage *self)
 {
@@ -171,14 +183,16 @@ message_event_updated_cb (ChattyMessage *self)
     return;
   }
 
-  if (!CM_IS_ROOM_MESSAGE_EVENT (self->cm_event))
-    return;
-
-  event = CM_ROOM_MESSAGE_EVENT (self->cm_event);
-  if (cm_room_message_event_get_edited (event)) {
-    chatty_message_set_edited (self, TRUE);
-    chatty_message_set_text (self, cm_room_message_event_get_body (event));
+  if (CM_IS_ROOM_MESSAGE_EVENT (self->cm_event)) {
+    event = CM_ROOM_MESSAGE_EVENT (self->cm_event);
+    if (cm_room_message_event_get_edited (event)) {
+      chatty_message_set_edited (self, TRUE);
+      chatty_message_set_text (self, cm_room_message_event_get_body (event));
+    }
   }
+
+  /* The reactions may have changed */
+  g_signal_emit (self, signals[UPDATED], 0);
 }
 
 ChattyMessage *
@@ -475,6 +489,94 @@ chatty_message_set_can_delete (ChattyMessage *self,
 
   self->can_delete = !!can_delete;
   g_signal_emit (self, signals[UPDATED], 0);
+}
+
+/**
+ * chatty_message_get_reactions:
+ * @self: A #ChattyMessage
+ *
+ * Get the reactions to the message as one line: each reaction once, in
+ * the order they came, followed by the number of people if it's more
+ * than one. Eg: "👍 3  ❤️". #ChattyMessage::updated is emitted when they
+ * change.
+ *
+ * Returns: (transfer full) (nullable): The reactions, %NULL if there are none
+ */
+char *
+chatty_message_get_reactions (ChattyMessage *self)
+{
+  g_autoptr(GPtrArray) sorted = NULL;
+  g_autoptr(GPtrArray) keys = NULL;
+  g_autoptr(GHashTable) seen = NULL;
+  g_autoptr(GArray) counts = NULL;
+  GPtrArray *reactions;
+  GString *str;
+
+  g_return_val_if_fail (CHATTY_IS_MESSAGE (self), NULL);
+
+  if (!self->cm_event || self->redacted)
+    return NULL;
+
+  reactions = cm_event_get_reactions (self->cm_event);
+  if (!reactions || !reactions->len)
+    return NULL;
+
+  /* Not g_ptr_array_copy(): the copy would unref the events when it's freed */
+  sorted = g_ptr_array_sized_new (reactions->len);
+  for (guint i = 0; i < reactions->len; i++)
+    g_ptr_array_add (sorted, reactions->pdata[i]);
+  g_ptr_array_sort_values (sorted, message_compare_event_time);
+
+  keys = g_ptr_array_new ();
+  counts = g_array_new (FALSE, FALSE, sizeof (guint));
+  /* One person counts once for the same reaction */
+  seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+
+  for (guint i = 0; i < sorted->len; i++) {
+    CmEvent *event = sorted->pdata[i];
+    g_autofree char *who = NULL;
+    const char *key, *sender = NULL;
+    guint j;
+
+    key = cm_event_get_reaction_key (event);
+    if (!key || !*key || cm_event_is_redacted (event))
+      continue;
+
+    if (cm_event_get_sender (event))
+      sender = cm_user_get_id (cm_event_get_sender (event));
+    who = g_strconcat (sender ? sender : "", " ", key, NULL);
+    if (!g_hash_table_add (seen, g_steal_pointer (&who)))
+      continue;
+
+    for (j = 0; j < keys->len; j++)
+      if (g_str_equal (keys->pdata[j], key))
+        break;
+
+    if (j == keys->len) {
+      guint one = 1;
+
+      g_ptr_array_add (keys, (gpointer)key);
+      g_array_append_val (counts, one);
+    } else {
+      g_array_index (counts, guint, j)++;
+    }
+  }
+
+  if (!keys->len)
+    return NULL;
+
+  str = g_string_new (NULL);
+  for (guint i = 0; i < keys->len; i++) {
+    guint count = g_array_index (counts, guint, i);
+
+    if (str->len)
+      g_string_append (str, "  ");
+    g_string_append (str, keys->pdata[i]);
+    if (count > 1)
+      g_string_append_printf (str, " %u", count);
+  }
+
+  return g_string_free (str, FALSE);
 }
 
 /**
