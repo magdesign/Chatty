@@ -5,6 +5,7 @@ Released December 2026
 * Mention members of group chats by entering "@"
 * Choose items of menus by sliding a finger over them
 * Show the details of a person when clicking their picture
+* Always show the newest message when opening a chat
 * Follow the text size of the system in the messages, and add a preference
   for the text size
 * matrix:

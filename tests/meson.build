@@ -16,6 +16,7 @@ env.set('MALLOC_CHECK_', '2')
 
 # Those show windows and care which one is active
 focus_tests = [
+  'chat-page',
   'menu-touch',
   'message-bar',
 ]
@@ -48,6 +49,7 @@ endforeach
 
 test_items_shared_lib = [
   'audio-player',
+  'chat-page',
   'message-bar',
   'message-row',
   'utils',

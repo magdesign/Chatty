@@ -48,8 +48,12 @@ struct _ChattyChatPage
   guint       osk_id;
   guint       history_load_id;
   double      value_adjust;
+  double      upper;
+  double      page_size;
   gboolean    is_bottom;
-  gboolean    first_load;
+  /* Show the newest message until the user scrolls up */
+  gboolean    follow;
+  guint       follow_id;
 };
 
 /* how close to the bottom is considered "at the bottom" */
@@ -589,22 +593,36 @@ static void
 scroll_to_bottom_cb (gpointer user_data)
 {
   ChattyChatPage *self = user_data;
-  chat_page_scroll_down_clicked_cb(self);
+
+  self->follow_id = 0;
+  chat_page_scroll_down_clicked_cb (self);
+}
+
+/* The size changes while the list is allocated, so scroll after that */
+static void
+chat_page_follow (ChattyChatPage *self)
+{
+  self->follow = TRUE;
+
+  if (!self->follow_id)
+    self->follow_id = g_idle_add_once (scroll_to_bottom_cb, self);
 }
 
 static void
 chat_page_adjustment_value_changed_cb (ChattyChatPage *self)
 {
-  double value;
-  gboolean is_bottom;
+  double value, upper, page_size;
+  gboolean is_bottom, size_changed;
   gboolean is_scroll = FALSE;
 
   g_assert (CHATTY_IS_CHAT_PAGE (self));
 
-  if (!self->first_load) {
-    self->first_load = TRUE;
-    g_timeout_add_once (100, scroll_to_bottom_cb, self);
-  }
+  upper = gtk_adjustment_get_upper (self->vadjustment);
+  page_size = gtk_adjustment_get_page_size (self->vadjustment);
+  size_changed = !G_APPROX_VALUE (upper, self->upper, SCROLL_THRESHOLD) ||
+    !G_APPROX_VALUE (page_size, self->page_size, SCROLL_THRESHOLD);
+  self->upper = upper;
+  self->page_size = page_size;
 
   value = gtk_adjustment_get_value (self->vadjustment);
   if (!G_APPROX_VALUE (value, self->value_adjust, SCROLL_THRESHOLD)) {
@@ -613,7 +631,15 @@ chat_page_adjustment_value_changed_cb (ChattyChatPage *self)
   }
 
   is_bottom = chatty_chat_page_scroll_is_bottom (self);
-  gtk_revealer_set_reveal_child (self->scroll_down_revealer, !is_bottom);
+
+  if (is_bottom)
+    self->follow = TRUE;
+  else if (self->follow && size_changed)
+    chat_page_follow (self);
+  else if (is_scroll && !self->follow_id)
+    self->follow = FALSE;
+
+  gtk_revealer_set_reveal_child (self->scroll_down_revealer, !is_bottom && !self->follow);
 
   g_debug ("is bottom %d, has changed %d, user is scrolling %d",
            is_bottom, is_bottom != self->is_bottom, is_scroll);
@@ -751,11 +777,24 @@ osk_vanished_cb (GDBusConnection *connection,
 }
 
 static void
+chatty_chat_page_map (GtkWidget *widget)
+{
+  ChattyChatPage *self = (ChattyChatPage *)widget;
+
+  GTK_WIDGET_CLASS (chatty_chat_page_parent_class)->map (widget);
+
+  /* The same chat may be opened again */
+  if (self->chat)
+    chat_page_follow (self);
+}
+
+static void
 chatty_chat_page_finalize (GObject *object)
 {
   ChattyChatPage *self = (ChattyChatPage *)object;
 
   g_clear_handle_id (&self->history_load_id, g_source_remove);
+  g_clear_handle_id (&self->follow_id, g_source_remove);
   g_clear_handle_id (&self->osk_id, g_bus_unwatch_name);
   g_clear_handle_id (&self->scroll_bottom_id, g_source_remove);
   g_clear_object (&self->osk_proxy);
@@ -771,6 +810,7 @@ chatty_chat_page_class_init (ChattyChatPageClass *klass)
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
 
   object_class->finalize = chatty_chat_page_finalize;
+  widget_class->map = chatty_chat_page_map;
 
   signals [FILE_REQUESTED] =
     g_signal_new ("file-requested",
@@ -920,6 +960,7 @@ chatty_chat_page_set_chat (ChattyChatPage *self,
   chat_buddy_typing_changed_cb (self);
   chatty_chat_page_update (self);
   chat_page_loading_history_cb (self);
+  chat_page_follow (self);
   chat_page_adjustment_value_changed_cb (self);
 
   self->history_load_id = g_timeout_add (HISTORY_WAIT_TIMEOUT,
