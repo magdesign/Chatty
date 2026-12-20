@@ -33,22 +33,7 @@ wait_ms (guint duration)
   }
 }
 
-static GtkGesture *
-find_gesture (GtkWidget *menu)
-{
-  g_autoptr(GListModel) controllers = gtk_widget_observe_controllers (menu);
-
-  for (guint i = 0; i < g_list_model_get_n_items (controllers); i++) {
-    g_autoptr(GtkEventController) controller = g_list_model_get_item (controllers, i);
-
-    if (GTK_IS_GESTURE_DRAG (controller))
-      return GTK_GESTURE (controller);
-  }
-
-  return NULL;
-}
-
-/* Touch can't be simulated, so this is all but the gesture itself */
+/* Touch can't be simulated, so this is all but the events */
 static void
 test_menu (void)
 {
@@ -56,8 +41,9 @@ test_menu (void)
   g_autoptr(GMenu) model = g_menu_new ();
   const char *names[] = { "one", "two", "off" };
   GtkWidget *window, *button, *menu, *item, *last = NULL;
-  GtkGesture *gesture;
+  MenuTouch *touch;
   guint n_items = 0;
+  int last_y = 0;
 
   for (guint i = 0; i < G_N_ELEMENTS (names); i++) {
     g_autoptr(GSimpleAction) action = g_simple_action_new (names[i], NULL);
@@ -78,8 +64,8 @@ test_menu (void)
   gtk_menu_button_set_menu_model (GTK_MENU_BUTTON (button), G_MENU_MODEL (model));
   menu = GTK_WIDGET (gtk_menu_button_get_popover (GTK_MENU_BUTTON (button)));
   chatty_menu_touch_attach (GTK_POPOVER (menu));
-  gesture = find_gesture (menu);
-  g_assert_nonnull (gesture);
+  touch = g_object_get_data (G_OBJECT (menu), "chatty-menu-touch");
+  g_assert_nonnull (touch);
 
   gtk_window_present (GTK_WINDOW (window));
   wait_ms (200);
@@ -88,34 +74,46 @@ test_menu (void)
   g_assert_true (gtk_widget_get_mapped (menu));
   g_assert_false (menu_touch_is_scrollable (menu));
 
-  /* From the top to the bottom, over each item that can be chosen */
-  for (int y = 0; y < gtk_widget_get_height (menu); y++) {
-    item = menu_touch_find_item (menu, gtk_widget_get_width (menu) / 2, y);
-    menu_touch_set_item (gesture, item);
+  /* A tap is for the item */
+  menu_touch_begin (touch, 50, 30);
+  g_assert_false (menu_touch_update (touch, 51, 31));
+  g_assert_false (menu_touch_end (touch, TRUE));
 
+  /* From the top to the bottom, over each item that can be chosen */
+  menu_touch_begin (touch, gtk_widget_get_width (menu) / 2, 0);
+  for (int y = 0; y < gtk_widget_get_height (menu); y++) {
+    if (!menu_touch_update (touch, gtk_widget_get_width (menu) / 2, y)) {
+      g_assert_cmpint (y, <, 20);
+      continue;
+    }
+
+    item = touch->item;
     if (item && item != last) {
       g_assert_true (gtk_widget_get_state_flags (item) & GTK_STATE_FLAG_SELECTED);
       if (last)
         g_assert_false (gtk_widget_get_state_flags (last) & GTK_STATE_FLAG_SELECTED);
       last = item;
+      last_y = y;
       n_items++;
     }
   }
   g_assert_cmpuint (n_items, ==, 2);
 
   /* Next to the menu or cancelled: nothing is chosen */
-  menu_touch_set_item (gesture, menu_touch_find_item (menu, -50, -50));
-  menu_touch_end_cb (GTK_GESTURE_DRAG (gesture));
-  menu_touch_set_item (gesture, last);
-  menu_touch_cancel_cb (gesture);
-  menu_touch_end_cb (GTK_GESTURE_DRAG (gesture));
+  g_assert_true (menu_touch_update (touch, -50, -50));
+  g_assert_true (menu_touch_end (touch, TRUE));
+  menu_touch_begin (touch, 0, 0);
+  g_assert_true (menu_touch_update (touch, gtk_widget_get_width (menu) / 2, last_y));
+  g_assert_true (touch->item == last);
+  g_assert_true (menu_touch_end (touch, FALSE));
   wait_ms (50);
   g_assert_cmpint (activated[0] + activated[1] + activated[2], ==, 0);
   g_assert_true (gtk_widget_get_mapped (menu));
 
   /* Chosen: that's a click, the menu closes */
-  menu_touch_set_item (gesture, last);
-  menu_touch_end_cb (GTK_GESTURE_DRAG (gesture));
+  menu_touch_begin (touch, 0, 0);
+  g_assert_true (menu_touch_update (touch, gtk_widget_get_width (menu) / 2, last_y));
+  g_assert_true (menu_touch_end (touch, TRUE));
   wait_ms (500);
   g_assert_cmpint (activated[0], ==, 0);
   g_assert_cmpint (activated[1], ==, 1);
