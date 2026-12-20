@@ -26,6 +26,7 @@
 #include "chatty-invite-page.h"
 #include "chatty-verification-page.h"
 #include "chatty-chat-page.h"
+#include "chatty-menu-touch.h"
 #include "chatty-main-view.h"
 
 struct _ChattyMainView
@@ -204,6 +205,8 @@ static void
 chatty_main_view_init (ChattyMainView *self)
 {
   gtk_widget_init_template (GTK_WIDGET (self));
+
+  chatty_menu_touch_attach (GTK_POPOVER (self->menu_popover));
 }
 
 void

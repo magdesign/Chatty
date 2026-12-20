@@ -31,7 +31,7 @@
             </child>
 
             <child type="end">
-              <object class="GtkMenuButton">
+              <object class="GtkMenuButton" id="main_menu_button">
                 <property name="visible" bind-source="add_chat_button" bind-property="visible" bind-flags="sync-create"/>
                 <property name="tooltip-text" translatable="yes">Menu</property>
                 <property name="icon-name">open-menu-symbolic</property>

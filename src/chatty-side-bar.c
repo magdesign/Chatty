@@ -18,6 +18,7 @@
 #include "chatty-manager.h"
 #include "chatty-mm-account.h"
 #include "chatty-chat-list.h"
+#include "chatty-menu-touch.h"
 #include "chatty-selectable-row.h"
 #include "chatty-side-bar.h"
 
@@ -35,6 +36,7 @@ struct _ChattySideBar
   GtkWidget         *chat_list;
 
   GtkWidget         *main_menu;
+  GtkWidget         *main_menu_button;
 
   GtkWidget         *new_message_popover;
   GtkWidget         *new_chat_button;
@@ -259,6 +261,7 @@ chatty_side_bar_class_init (ChattySideBarClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattySideBar, chat_list);
 
   gtk_widget_class_bind_template_child (widget_class, ChattySideBar, main_menu);
+  gtk_widget_class_bind_template_child (widget_class, ChattySideBar, main_menu_button);
 
   gtk_widget_class_bind_template_child (widget_class, ChattySideBar, new_message_popover);
   gtk_widget_class_bind_template_child (widget_class, ChattySideBar, new_chat_button);
@@ -334,6 +337,9 @@ chatty_side_bar_init (ChattySideBar *self)
   GtkWidget *search_entry;
 
   gtk_widget_init_template (GTK_WIDGET (self));
+
+  chatty_menu_touch_attach (gtk_menu_button_get_popover (GTK_MENU_BUTTON (self->main_menu_button)));
+  chatty_menu_touch_attach (GTK_POPOVER (self->new_message_popover));
 
   search_entry = demo_tagged_entry_get_text_entry (DEMO_TAGGED_ENTRY (self->chats_search_entry));
   g_signal_connect_object (search_entry,

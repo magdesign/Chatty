@@ -51,6 +51,7 @@ libsrc += [
   'chatty-manager.c',
   'chatty-media.c',
   'chatty-mentions.c',
+  'chatty-menu-touch.c',
   'chatty-message-bar.c',
   'chatty-message-row.c',
   'chatty-message.c',

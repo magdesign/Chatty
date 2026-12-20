@@ -20,6 +20,7 @@
 #include "chatty-file.h"
 #include "chatty-file-item.h"
 #include "chatty-clock.h"
+#include "chatty-menu-touch.h"
 #include "chatty-message-row.h"
 #include "chatty-settings.h"
 
@@ -602,6 +603,7 @@ chatty_message_row_init (ChattyMessageRow *self)
 {
   gtk_widget_init_template (GTK_WIDGET (self));
 
+  chatty_menu_touch_attach (GTK_POPOVER (self->popover));
   self->show_avatar = TRUE;
 }
 

@@ -14,12 +14,19 @@ env.set('GSETTINGS_BACKEND', 'memory')
 env.set('GSETTINGS_SCHEMA_DIR', join_paths(meson.project_build_root(), 'data'))
 env.set('MALLOC_CHECK_', '2')
 
+# Those show windows and care which one is active
+focus_tests = [
+  'menu-touch',
+  'message-bar',
+]
+
 test_items = [
   'chat',
   'clock',
   'history',
   'settings',
   'mentions',
+  'menu-touch',
   'mm-account',
   'sms-uri',
   'voice-recorder',
@@ -36,7 +43,7 @@ foreach item: test_items
     link_with: libchatty.get_static_lib(),
     dependencies: chatty_deps,
   )
-  test(item, t, env: env, timeout: 300)
+  test(item, t, env: env, timeout: 300, is_parallel: item not in focus_tests)
 endforeach
 
 test_items_shared_lib = [
@@ -54,5 +61,5 @@ foreach item: test_items_shared_lib
     link_with: libchatty.get_static_lib(),
     dependencies: libchatty_dep,
   )
-  test(item, t, env: env, timeout: 300)
+  test(item, t, env: env, timeout: 300, is_parallel: item not in focus_tests)
 endforeach
