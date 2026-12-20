@@ -1,6 +1,6 @@
 project(
   'chatty', 'c', 'cpp', 'vala',
-  version: '0.9.0.rc1',
+  version: '1.0.0-magi',
   meson_version: '>= 1.4.0',
 )
 

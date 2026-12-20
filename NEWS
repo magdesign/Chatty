@@ -1,3 +1,17 @@
+chatty 1.0.0-magi
+-----------------
+Released December 2026
+* Quote messages
+* Mention members of group chats by entering "@"
+* Choose items of menus by sliding a finger over them
+* Follow the text size of the system in the messages, and add a preference
+  for the text size
+* matrix:
+  - Edit messages, and show edits in the message they are for
+  - Send pictures, videos and audio files with their type and size
+  - Show unread messages in rooms without notifications
+  - Move chats with new messages to the top
+
 chatty 0.9.0~rc1
 ----------------
 Released November 2026
