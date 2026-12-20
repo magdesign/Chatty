@@ -13,4 +13,5 @@ diff_files =
   libcmatrix/0007-room-Make-loading-the-joined-members-public.patch,
   libcmatrix/0008-net-Don-t-take-error-pages-for-files-and-guess-bette.patch,
   libcmatrix/0009-utils-Replace-files-when-saving-them-again.patch,
-  libcmatrix/0010-room-Send-voice-messages.patch
+  libcmatrix/0010-room-Send-voice-messages.patch,
+  libcmatrix/0011-room-message-event-Tell-the-type-and-size-of-files-t.patch

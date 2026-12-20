@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 09:27:51 +0200
+Subject: [PATCH 11/13] room-message-event: Tell the type and size of files
+ that are sent
+
+Every file was sent as m.file without any info about it. Other clients
+show a picture as a file of 0 kB then, which they can't open without
+saving it first.
+
+Send pictures, videos and audio files as what they are, and add the MIME
+type and the size. Also take m.video for a video when receiving it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/events/cm-room-message-event.c | 61 +++++++++++++++++++++++++++++-
+ 1 file changed, 60 insertions(+), 1 deletion(-)
+
+diff --git a/src/events/cm-room-message-event.c b/src/events/cm-room-message-event.c
+index 7194d49..970bf1b 100644
+--- a/src/events/cm-room-message-event.c
++++ b/src/events/cm-room-message-event.c
+@@ -32,6 +32,7 @@ struct _CmRoomMessageEvent
+   GFile          *file;
+   GInputStream   *istream;
+   char           *mxc_uri;
++  char           *mime_type;    /* Only set for files that are sent */
+ 
+   /* For voice messages that are sent */
+   GArray         *waveform;
+@@ -76,6 +77,39 @@ room_message_add_voice_json (CmRoomMessageEvent *self,
+   json_object_set_object_member (root, "org.matrix.msc3245.voice", json_object_new ());
+ }
+ 
++static const char *
++room_message_get_msgtype (CmRoomMessageEvent *self)
++{
++  if (self->type == CM_CONTENT_TYPE_IMAGE)
++    return "m.image";
++
++  if (self->type == CM_CONTENT_TYPE_VIDEO)
++    return "m.video";
++
++  if (self->type == CM_CONTENT_TYPE_AUDIO)
++    return "m.audio";
++
++  return "m.file";
++}
++
++/* Clients show files without a size as empty ones */
++static void
++room_message_add_file_info (CmRoomMessageEvent *self,
++                            JsonObject         *root)
++{
++  CmInputStream *stream;
++  JsonObject *child;
++
++  child = json_object_new ();
++  if (self->mime_type)
++    json_object_set_string_member (child, "mimetype", self->mime_type);
++
++  stream = g_object_get_data (G_OBJECT (self->file), "stream");
++  if (stream)
++    json_object_set_int_member (child, "size", cm_input_stream_get_size (stream));
++  json_object_set_object_member (root, "info", child);
++}
++
+ static JsonObject *
+ room_message_generate_json (CmRoomMessageEvent *self,
+                             CmRoom             *room)
+@@ -99,11 +133,13 @@ room_message_generate_json (CmRoomMessageEvent *self,
+       g_autofree char *name = NULL;
+ 
+       name = g_file_get_basename (file);
+-      json_object_set_string_member (root, "msgtype", self->is_voice ? "m.audio" : "m.file");
++      json_object_set_string_member (root, "msgtype", room_message_get_msgtype (self));
+       json_object_set_string_member (root, "body", body ?: name);
+       json_object_set_string_member (root, "filename", name);
+       if (self->is_voice)
+         room_message_add_voice_json (self, root);
++      else
++        room_message_add_file_info (self, root);
+       if (!cm_room_is_encrypted (room))
+         {
+           const char *mxc_uri;
+@@ -196,6 +232,7 @@ cm_room_message_event_finalize (GObject *object)
+   g_clear_pointer (&self->json, json_object_unref);
+   g_free (self->body);
+   g_free (self->mxc_uri);
++  g_free (self->mime_type);
+   g_free (self->file_path);
+   g_clear_object (&self->file);
+   g_clear_pointer (&self->waveform, g_array_unref);
+@@ -262,6 +299,8 @@ cm_room_message_event_new_from_json (JsonObject *root)
+     self->type = CM_CONTENT_TYPE_IMAGE;
+   else if (g_strcmp0 (type, "m.audio") == 0)
+     self->type = CM_CONTENT_TYPE_AUDIO;
++  else if (g_strcmp0 (type, "m.video") == 0)
++    self->type = CM_CONTENT_TYPE_VIDEO;
+   else if (g_strcmp0 (type, "m.location") == 0)
+     self->type = CM_CONTENT_TYPE_LOCATION;
+   else if (g_strcmp0 (type, "m.emote") == 0)
+@@ -271,6 +310,7 @@ cm_room_message_event_new_from_json (JsonObject *root)
+ 
+   if ((self->type == CM_CONTENT_TYPE_IMAGE ||
+        self->type == CM_CONTENT_TYPE_FILE ||
++       self->type == CM_CONTENT_TYPE_VIDEO ||
+        self->type == CM_CONTENT_TYPE_AUDIO) &&
+       !self->mxc_uri)
+     {
+@@ -349,6 +389,24 @@ cm_room_message_event_set_file (CmRoomMessageEvent *self,
+     self->body = g_strdup (body);
+   else if (file)
+     self->body = g_file_get_basename (file);
++
++  if (file)
++    {
++      g_autoptr(GFileInfo) info = NULL;
++
++      info = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
++                                G_FILE_QUERY_INFO_NONE, NULL, NULL);
++      if (info && g_file_info_get_content_type (info))
++        self->mime_type = g_content_type_get_mime_type (g_file_info_get_content_type (info));
++    }
++
++  /* Let clients show what they can show, instead of offering a download */
++  if (self->mime_type && g_str_has_prefix (self->mime_type, "image/"))
++    self->type = CM_CONTENT_TYPE_IMAGE;
++  else if (self->mime_type && g_str_has_prefix (self->mime_type, "video/"))
++    self->type = CM_CONTENT_TYPE_VIDEO;
++  else if (self->mime_type && g_str_has_prefix (self->mime_type, "audio/"))
++    self->type = CM_CONTENT_TYPE_AUDIO;
+ }
+ 
+ /*
+@@ -458,6 +516,7 @@ cm_room_message_event_get_file_async (CmRoomMessageEvent    *self,
+   g_return_if_fail (!cancellable || G_IS_CANCELLABLE (cancellable));
+   g_return_if_fail (self->type == CM_CONTENT_TYPE_FILE ||
+                     self->type == CM_CONTENT_TYPE_AUDIO ||
++                    self->type == CM_CONTENT_TYPE_VIDEO ||
+                     self->type == CM_CONTENT_TYPE_IMAGE);
+ 
+   task = g_task_new (self, cancellable, callback, user_data);
