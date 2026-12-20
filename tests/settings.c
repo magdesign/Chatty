@@ -112,6 +112,22 @@ test_settings_all_bool (void)
 }
 
 static void
+test_settings_text_size (void)
+{
+  ChattySettings *settings;
+
+  settings = chatty_settings_get_default ();
+  g_assert_cmpint (chatty_settings_get_text_size (settings), ==, 100);
+  g_object_set (settings, "text-size", 130, NULL);
+  g_object_unref (settings);
+
+  settings = chatty_settings_get_default ();
+  g_assert_cmpint (chatty_settings_get_text_size (settings), ==, 130);
+  g_object_set (settings, "text-size", 100, NULL);
+  g_object_unref (settings);
+}
+
+static void
 test_settings_first_start (void)
 {
   ChattySettings *settings;
@@ -148,6 +164,7 @@ main (int   argc,
 {
   g_test_init (&argc, &argv, NULL);
 
+  g_test_add_func ("/settings/text_size", test_settings_text_size);
   g_test_add_func ("/settings/first_start", test_settings_first_start);
   g_test_add_func ("/settings/all_bool", test_settings_all_bool);
 

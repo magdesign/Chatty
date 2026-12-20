@@ -92,6 +92,13 @@
       <description>Window size (width, height).</description>
     </key>
 
+    <key name="text-size" type="i">
+      <range min="80" max="200"/>
+      <default>100</default>
+      <summary>Text size</summary>
+      <description>The size of all text in percent, in addition to the text size of the system.</description>
+    </key>
+
   </schema>
 
 <schema id="sm.puri.Chatty.pgp" path="/sm/puri/Chatty/pgp/">

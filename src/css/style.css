@@ -44,11 +44,13 @@
 /* MESSAGE LIST AND BUBBLES */
 
 .message_author {
-  font-size: 12px;
+  font-size: 81.8%;
 }
 
 .message_bubble {
-  font-size: 15px;
+  /* 15px with the default font, like all sizes here: relative to the text
+   * size of the system and the one in the preferences */
+  font-size: 102.3%;
   color: @theme_fg_color;
   border-radius: 9px;
   box-shadow: 0 1px 1px 0 rgba(0,0,0,.05),  0 1px 2px 2px rgba(0,0,0,.05);
@@ -56,7 +58,7 @@
 }
 
 .message_footer {
-  font-size: 12px;
+  font-size: 81.8%;
 }
 
 .bubble_white {
@@ -73,11 +75,11 @@
 
 .bubble_purple {
   background-color: alpha(#c061cb, .8);
-  font-size: 14px;
+  font-size: 95.5%;
 }
 
 .label_disclaim {
-  font-size: 16px;
+  font-size: 109.1%;
   font-weight: bold;
   padding-top: 120px;
   padding-bottom: 20px;

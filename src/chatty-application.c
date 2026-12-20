@@ -55,6 +55,7 @@ struct _ChattyApplication
   GtkWidget      *main_window;
   ChattySettings *settings;
   ChattyManager  *manager;
+  GtkCssProvider *text_size_provider;
 
   char *uri;
   guint open_uri_id;
@@ -302,6 +303,22 @@ app_window_removed_cb (ChattyApplication *self,
     chatty_clock_stop (chatty_clock_get_default ());
 }
 
+/* Everything in the windows inherits the size, and what has another one is
+ * relative to it.  See also src/css/style.css
+ * Menus and tooltips don't inherit it.  1rem is the text size of the system,
+ * a percentage would be relative to the widget a menu belongs to. */
+static void
+application_text_size_changed_cb (ChattyApplication *self)
+{
+  g_autofree char *css = NULL;
+  int size;
+
+  size = chatty_settings_get_text_size (self->settings);
+  css = g_strdup_printf ("window, popover, tooltip { font-size: %d.%02drem; }",
+                         size / 100, size % 100);
+  gtk_css_provider_load_from_string (self->text_size_provider, css);
+}
+
 static void
 chatty_application_finalize (GObject *object)
 {
@@ -309,6 +326,7 @@ chatty_application_finalize (GObject *object)
 
   g_clear_handle_id (&self->open_uri_id, g_source_remove);
   g_clear_object (&self->manager);
+  g_clear_object (&self->text_size_provider);
 
   G_OBJECT_CLASS (chatty_application_parent_class)->finalize (object);
 }
@@ -414,6 +432,17 @@ chatty_application_startup (GApplication *application)
   chatty_voice_recorder_clean_up ();
 
   self->settings = chatty_settings_get_default ();
+
+  self->text_size_provider = gtk_css_provider_new ();
+  if (gdk_display_get_default ())
+    gtk_style_context_add_provider_for_display (gdk_display_get_default (),
+                                                GTK_STYLE_PROVIDER (self->text_size_provider),
+                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  g_signal_connect_object (self->settings, "notify::text-size",
+                           G_CALLBACK (application_text_size_changed_cb),
+                           self, G_CONNECT_SWAPPED);
+  application_text_size_changed_cb (self);
+
   g_signal_connect_object (self->manager, "open-chat",
                            G_CALLBACK (application_open_chat),
                            self, G_CONNECT_SWAPPED);

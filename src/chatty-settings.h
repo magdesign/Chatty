@@ -39,6 +39,7 @@ gboolean        chatty_settings_get_strip_url_tracking_ids   (ChattySettings *se
 gboolean        chatty_settings_get_strip_url_tracking_ids_dialog   (ChattySettings *self);
 void            chatty_settings_set_strip_url_tracking_ids_dialog   (ChattySettings *self,
                                                                      gboolean shown);
+int             chatty_settings_get_text_size                (ChattySettings *self);
 gboolean        chatty_settings_get_render_attachments       (ChattySettings *self);
 gboolean        chatty_settings_get_indicate_unknown_contacts (ChattySettings *self);
 gboolean        chatty_settings_get_convert_emoticons        (ChattySettings *self);

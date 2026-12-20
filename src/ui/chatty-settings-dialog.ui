@@ -147,6 +147,28 @@
                           </object>
                         </child>
 
+                        <!-- Appearance settings -->
+                        <child>
+                          <object class="AdwPreferencesGroup">
+                            <property name="title" translatable="yes">Appearance</property>
+                            <child>
+                              <object class="AdwSpinRow" id="text_size_row">
+                                <property name="title" translatable="yes">Text Size</property>
+                                <property name="subtitle" translatable="yes">In percent</property>
+                                <property name="adjustment">
+                                  <object class="GtkAdjustment">
+                                    <property name="lower">80</property>
+                                    <property name="upper">200</property>
+                                    <property name="value">100</property>
+                                    <property name="step-increment">10</property>
+                                    <property name="page-increment">10</property>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
                         <!-- Privacy settings -->
                         <child>
                           <object class="AdwPreferencesGroup">

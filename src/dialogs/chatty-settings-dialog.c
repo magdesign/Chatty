@@ -111,6 +111,7 @@ struct _ChattySettingsDialog
   GtkWidget      *send_receipts_switch;
   GtkWidget      *typing_notification_switch;
   GtkWidget      *strip_url_tracking_id_switch;
+  GtkWidget      *text_size_row;
   GtkWidget      *render_attachments_switch;
 
   GtkWidget      *convert_smileys_switch;
@@ -1567,6 +1568,9 @@ chatty_settings_dialog_constructed (GObject *object)
   g_object_bind_property (settings, "strip-url-tracking-id",
                           self->strip_url_tracking_id_switch, "active",
                           G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
+  g_object_bind_property (settings, "text-size",
+                          self->text_size_row, "value",
+                          G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
   g_object_bind_property (settings, "render-attachments",
                           self->render_attachments_switch, "active",
                           G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL);
@@ -1662,6 +1666,7 @@ chatty_settings_dialog_class_init (ChattySettingsDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, send_receipts_switch);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, typing_notification_switch);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, strip_url_tracking_id_switch);
+  gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, text_size_row);
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, render_attachments_switch);
 
   gtk_widget_class_bind_template_child (widget_class, ChattySettingsDialog, convert_smileys_switch);

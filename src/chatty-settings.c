@@ -66,6 +66,7 @@ enum {
   PROP_RETURN_SENDS_MESSAGE,
   PROP_REQUEST_SMS_DELIVERY_REPORTS,
   PROP_CLEAR_OUT_STUCK_SMS,
+  PROP_TEXT_SIZE,
   N_PROPS
 };
 
@@ -99,6 +100,10 @@ chatty_settings_get_property (GObject    *object,
 
     case PROP_STRIP_URL_TRACKING_IDS_DIALOG:
       g_value_set_boolean (value, chatty_settings_get_strip_url_tracking_ids_dialog (self));
+      break;
+
+    case PROP_TEXT_SIZE:
+      g_value_set_int (value, chatty_settings_get_text_size (self));
       break;
 
     case PROP_RENDER_ATTACHMENTS:
@@ -166,6 +171,10 @@ chatty_settings_set_property (GObject      *object,
       chatty_settings_set_strip_url_tracking_ids_dialog (self, g_value_get_boolean (value));
       break;
 
+    case PROP_TEXT_SIZE:
+      g_settings_set_int (self->settings, "text-size", g_value_get_int (value));
+      break;
+
     case PROP_RENDER_ATTACHMENTS:
       g_settings_set_boolean (self->settings, "render-attachments",
                               g_value_get_boolean (value));
@@ -214,6 +223,8 @@ chatty_settings_constructed (GObject *object)
                    self, "send-typing", G_SETTINGS_BIND_DEFAULT);
   g_settings_bind (self->settings, "strip-url-tracking-id",
                    self, "strip-url-tracking-id", G_SETTINGS_BIND_DEFAULT);
+  g_settings_bind (self->settings, "text-size",
+                   self, "text-size", G_SETTINGS_BIND_DEFAULT);
   g_settings_bind (self->settings, "render-attachments",
                    self, "render-attachments", G_SETTINGS_BIND_DEFAULT);
   g_settings_bind (self->settings, "indicate-unknown-contacts",
@@ -287,6 +298,13 @@ chatty_settings_class_init (ChattySettingsClass *klass)
                           "Whether the Tracking IDs dialog has been shown",
                           FALSE,
                           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+  properties[PROP_TEXT_SIZE] =
+    g_param_spec_int ("text-size",
+                      "Text Size",
+                      "The size of all text in percent",
+                      80, 200, 100,
+                      G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
   properties[PROP_RENDER_ATTACHMENTS] =
     g_param_spec_boolean ("render-attachments",
@@ -494,6 +512,21 @@ chatty_settings_set_clear_out_stuck_sms (ChattySettings *self,
   g_return_if_fail (CHATTY_IS_SETTINGS (self));
 
   g_settings_set_boolean (G_SETTINGS (self->settings), "clear-out-stuck-sms", clear_sms);
+}
+
+/**
+ * chatty_settings_get_text_size:
+ * @self: A #ChattySettings
+ *
+ * Returns: The size of all text in percent, in addition
+ * to the text size of the system
+ */
+int
+chatty_settings_get_text_size (ChattySettings *self)
+{
+  g_return_val_if_fail (CHATTY_IS_SETTINGS (self), 100);
+
+  return g_settings_get_int (self->settings, "text-size");
 }
 
 /**
