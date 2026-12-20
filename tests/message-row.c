@@ -291,6 +291,23 @@ test_message_row_quote (void)
 }
 
 static void
+test_message_row_user (void)
+{
+  g_autoptr(ChattyChat) user = chatty_chat_new ("user", "chat", FALSE);
+  g_autoptr(ChattyMessage) message = NULL;
+  g_autoptr(ChattyMessage) activated = NULL;
+  GtkWidget *row;
+
+  message = chatty_message_new (CHATTY_ITEM (user), "hello", "id", 0, CHATTY_MESSAGE_TEXT,
+                                CHATTY_DIRECTION_IN, CHATTY_STATUS_RECEIVED);
+  row = g_object_ref_sink (chatty_message_row_new (message, CHATTY_PROTOCOL_MATRIX, FALSE));
+  g_signal_connect (row, "user-activated", G_CALLBACK (delete_requested_cb), &activated);
+  message_row_avatar_clicked_cb (CHATTY_MESSAGE_ROW (row));
+  g_assert_true (activated == message);
+  g_object_unref (row);
+}
+
+static void
 test_message_row_redacted (void)
 {
   g_autoptr(ChattyMessage) message = NULL;
@@ -336,6 +353,7 @@ main (int   argc,
   g_test_add_func ("/message-row/delete", test_message_row_delete);
   g_test_add_func ("/message-row/edit", test_message_row_edit);
   g_test_add_func ("/message-row/quote", test_message_row_quote);
+  g_test_add_func ("/message-row/user", test_message_row_user);
 
   return g_test_run ();
 }

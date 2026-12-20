@@ -22,6 +22,7 @@ libsrc += [
   'dialogs/chatty-new-chat-dialog.c',
   'dialogs/chatty-new-muc-dialog.c',
   'dialogs/chatty-settings-dialog.c',
+  'dialogs/chatty-user-dialog.c',
   'dialogs/chatty-wrong-pw-dialog.c',
   'dialogs/chatty-xmpp-account-details.c',
   'dialogs/chatty-xmpp-chat-info.c',

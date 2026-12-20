@@ -50,6 +50,7 @@ src/dialogs/chatty-info-dialog.h
 src/dialogs/chatty-new-chat-dialog.c
 src/dialogs/chatty-new-chat-dialog.h
 src/dialogs/chatty-new-muc-dialog.c
+src/dialogs/chatty-user-dialog.c
 src/dialogs/chatty-new-muc-dialog.h
 src/dialogs/chatty-ma-account-details.c
 src/dialogs/chatty-ma-account-details.h

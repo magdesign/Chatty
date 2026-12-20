@@ -66,6 +66,7 @@ enum {
   DELETE_REQUESTED,
   EDIT_REQUESTED,
   QUOTE_REQUESTED,
+  USER_ACTIVATED,
   N_SIGNALS
 };
 
@@ -573,6 +574,21 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
                   G_TYPE_NONE, 1,
                   CHATTY_TYPE_MESSAGE);
 
+  /**
+   * ChattyMessageRow::user-activated:
+   * @self: A #ChattyMessageRow
+   * @message: The #ChattyMessage of the row
+   *
+   * Emitted when the user clicks the picture of who sent the message.
+   */
+  signals[USER_ACTIVATED] =
+    g_signal_new ("user-activated",
+                  G_TYPE_FROM_CLASS (klass),
+                  G_SIGNAL_RUN_LAST,
+                  0, NULL, NULL, NULL,
+                  G_TYPE_NONE, 1,
+                  CHATTY_TYPE_MESSAGE);
+
   gtk_widget_class_set_template_from_resource (widget_class,
                                                "/sm/puri/Chatty/"
                                                "ui/chatty-message-row.ui");
@@ -599,12 +615,30 @@ chatty_message_row_class_init (ChattyMessageRowClass *klass)
 }
 
 static void
+message_row_avatar_clicked_cb (ChattyMessageRow *self)
+{
+  g_assert (CHATTY_IS_MESSAGE_ROW (self));
+
+  if (self->message && chatty_message_get_user (self->message))
+    g_signal_emit (self, signals[USER_ACTIVATED], 0, self->message);
+}
+
+static void
 chatty_message_row_init (ChattyMessageRow *self)
 {
+  GtkGesture *click;
+
   gtk_widget_init_template (GTK_WIDGET (self));
 
   chatty_menu_touch_attach (GTK_POPOVER (self->popover));
   self->show_avatar = TRUE;
+
+  click = gtk_gesture_click_new ();
+  g_signal_connect_object (click, "released",
+                           G_CALLBACK (message_row_avatar_clicked_cb),
+                           self, G_CONNECT_SWAPPED);
+  gtk_widget_add_controller (self->avatar_image, GTK_EVENT_CONTROLLER (click));
+  gtk_widget_set_cursor_from_name (self->avatar_image, "pointer");
 }
 
 static void

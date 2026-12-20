@@ -157,6 +157,17 @@ chatty_main_view_dispose (GObject *object)
   G_OBJECT_CLASS (chatty_main_view_parent_class)->dispose (object);
 }
 
+/* The picture and the name of the chat */
+static void
+main_view_title_clicked_cb (ChattyMainView *self)
+{
+  g_assert (CHATTY_IS_MAIN_VIEW (self));
+
+  /* Does nothing for what has no details, like invitations */
+  if (CHATTY_IS_CHAT (self->item) && gtk_widget_get_visible (self->menu_button))
+    gtk_widget_activate_action (GTK_WIDGET (self), "win.show-chat-details", NULL);
+}
+
 static void
 chatty_main_view_class_init (ChattyMainViewClass *klass)
 {
@@ -170,6 +181,7 @@ chatty_main_view_class_init (ChattyMainViewClass *klass)
                                                "ui/chatty-main-view.ui");
 
   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, header_bar);
+  gtk_widget_class_bind_template_callback (widget_class, main_view_title_clicked_cb);
   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, avatar);
   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, title);
   gtk_widget_class_bind_template_child (widget_class, ChattyMainView, menu_button);

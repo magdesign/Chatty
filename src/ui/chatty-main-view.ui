@@ -18,6 +18,11 @@
                 <property name="halign">center</property>
                 <property name="valign">center</property>
                 <child>
+                  <object class="GtkGestureClick">
+                    <signal name="released" handler="main_view_title_clicked_cb" swapped="yes"/>
+                  </object>
+                </child>
+                <child>
                   <object class="ChattyAvatar" id="avatar">
                     <property name="halign">center</property>
                     <property name="size">28</property>

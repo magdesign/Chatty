@@ -19,6 +19,7 @@
 #include "chatty-settings.h"
 #include "chatty-message-row.h"
 #include "chatty-message-bar.h"
+#include "dialogs/chatty-user-dialog.h"
 #include "chatty-chat-page.h"
 
 struct _ChattyChatPage
@@ -449,6 +450,33 @@ chat_page_quote_requested_cb (ChattyChatPage *self,
                                 chatty_message_get_text (message));
 }
 
+static void
+chat_page_user_activated_cb (ChattyChatPage *self,
+                             ChattyMessage  *message)
+{
+  const char *real_address = NULL;
+  ChattyItem *user;
+  GListModel *users;
+
+  g_assert (CHATTY_IS_CHAT_PAGE (self));
+  g_assert (CHATTY_IS_MESSAGE (message));
+
+  user = chatty_message_get_user (message);
+  users = chatty_chat_get_users (self->chat);
+
+  /* XMPP group chats may know who is behind a nickname */
+  for (guint i = 0; users && i < g_list_model_get_n_items (users) && !real_address; i++) {
+    g_autoptr(ChattyItem) member = g_list_model_get_item (users, i);
+
+    if (g_strcmp0 (chatty_item_get_username (member), chatty_item_get_username (user)) == 0)
+      real_address = g_object_get_data (G_OBJECT (member), "real-address");
+  }
+
+  adw_dialog_present (chatty_user_dialog_new (user, chatty_message_get_user_alias (message),
+                                              real_address),
+                      GTK_WIDGET (self));
+}
+
 static GtkWidget *
 chat_page_message_row_new (ChattyMessage  *message,
                            ChattyChatPage *self)
@@ -468,6 +496,9 @@ chat_page_message_row_new (ChattyMessage  *message,
                            self, G_CONNECT_SWAPPED);
   g_signal_connect_object (row, "edit-requested",
                            G_CALLBACK (chat_page_edit_requested_cb),
+                           self, G_CONNECT_SWAPPED);
+  g_signal_connect_object (row, "user-activated",
+                           G_CALLBACK (chat_page_user_activated_cb),
                            self, G_CONNECT_SWAPPED);
   g_signal_connect_object (row, "quote-requested",
                            G_CALLBACK (chat_page_quote_requested_cb),
