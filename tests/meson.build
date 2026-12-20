@@ -19,6 +19,7 @@ test_items = [
   'clock',
   'history',
   'settings',
+  'mentions',
   'mm-account',
   'sms-uri',
   'voice-recorder',

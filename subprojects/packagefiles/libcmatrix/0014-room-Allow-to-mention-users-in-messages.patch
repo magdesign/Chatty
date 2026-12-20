@@ -1,0 +1,278 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 10:48:12 +0200
+Subject: [PATCH] room: Allow to mention users in messages
+
+Send who is mentioned (m.mentions), so that they get notified, and the
+text as HTML with the links that other clients show for mentions. Edits
+keep the mentions without notifying everybody again.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-room.c                              | 69 ++++++++++++++++------
+ src/cm-room.h                              |  9 +++
+ src/events/cm-room-message-event-private.h |  3 +
+ src/events/cm-room-message-event.c         | 55 +++++++++++++++++
+ 4 files changed, 119 insertions(+), 17 deletions(-)
+
+diff --git a/src/cm-room.c b/src/cm-room.c
+index b96c919..ea675f6 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -1942,27 +1942,29 @@ cm_room_reject_invite_finish (CmRoom        *self,
+ }
+ 
+ /**
+- * cm_room_send_text_async:
+- * @self: A #CmRoom
+- * @text: The text message to send
+- * @cancellable: (nullable): A #Gcancellable
+- * @callback: A #GasyncReadyCallback
+- * @user_data: The user data for @callback.
++ * cm_room_send_mentions_async:
++ * @self: The room
++ * @text: The text to send
++ * @html: (nullable): The same as HTML, with a link to
++ *   `https://matrix.to/#/` and the Matrix ID for each mention
++ * @user_ids: (nullable) (array zero-terminated=1): The Matrix IDs of the
++ *   mentioned users, who get notified
++ * @cancellable: (nullable): A #GCancellable
++ * @callback: The callback to run when ready
++ * @user_data: user data for @callback
+  *
+- * Send @text as a text message to the room
+- * @self.  If the room is encrypted, the text
+- * shall be encrypted and sent.
++ * Send a text message that mentions other users.
+  *
+- * Returns: The event id string used for the event.
+- * This can be used to track the event when received
+- * via the /sync callback or so.
++ * Run [method@Room.send_text_finish] to get the result.
+  */
+ const char *
+-cm_room_send_text_async (CmRoom              *self,
+-                         const char          *text,
+-                         GCancellable        *cancellable,
+-                         GAsyncReadyCallback  callback,
+-                         gpointer             user_data)
++cm_room_send_mentions_async (CmRoom              *self,
++                             const char          *text,
++                             const char          *html,
++                             const char * const  *user_ids,
++                             GCancellable        *cancellable,
++                             GAsyncReadyCallback  callback,
++                             gpointer             user_data)
+ {
+   CmRoomMessageEvent *message;
+   CmUser *user;
+@@ -1975,6 +1977,7 @@ cm_room_send_text_async (CmRoom              *self,
+   message = cm_room_message_event_new (CM_CONTENT_TYPE_TEXT);
+   cm_event_set_state (CM_EVENT (message), CM_EVENT_STATE_WAITING);
+   cm_room_message_event_set_body (message, text);
++  cm_room_message_event_set_mentions (message, user_ids, html);
+   cm_event_create_txn_id (CM_EVENT (message),
+                           cm_client_pop_event_id (self->client));
+   g_task_set_task_data (message_task, message, g_object_unref);
+@@ -1995,6 +1998,33 @@ cm_room_send_text_async (CmRoom              *self,
+   return cm_event_get_txn_id (CM_EVENT (message));
+ }
+ 
++/**
++ * cm_room_send_text_async:
++ * @self: A #CmRoom
++ * @text: The text message to send
++ * @cancellable: (nullable): A #Gcancellable
++ * @callback: A #GasyncReadyCallback
++ * @user_data: The user data for @callback.
++ *
++ * Send @text as a text message to the room
++ * @self.  If the room is encrypted, the text
++ * shall be encrypted and sent.
++ *
++ * Returns: The event id string used for the event.
++ * This can be used to track the event when received
++ * via the /sync callback or so.
++ */
++const char *
++cm_room_send_text_async (CmRoom              *self,
++                         const char          *text,
++                         GCancellable        *cancellable,
++                         GAsyncReadyCallback  callback,
++                         gpointer             user_data)
++{
++  return cm_room_send_mentions_async (self, text, NULL, NULL,
++                                      cancellable, callback, user_data);
++}
++
+ /**
+  * cm_room_send_text_finish:
+  * @self: A #CmRoom
+@@ -2027,6 +2057,8 @@ cm_room_send_text_finish (CmRoom       *self,
+  * @self: The room
+  * @event: The text message to change, sent by the user
+  * @text: The new text
++ * @html: (nullable): The same as HTML, see [method@Room.send_mentions_async]
++ * @user_ids: (nullable) (array zero-terminated=1): The mentioned users
+  * @cancellable: (nullable): A #GCancellable
+  * @callback: The callback to run when ready
+  * @user_data: user data for @callback
+@@ -2040,6 +2072,8 @@ void
+ cm_room_edit_message_async (CmRoom              *self,
+                             CmEvent             *event,
+                             const char          *text,
++                            const char          *html,
++                            const char * const  *user_ids,
+                             GCancellable        *cancellable,
+                             GAsyncReadyCallback  callback,
+                             gpointer             user_data)
+@@ -2068,6 +2102,7 @@ cm_room_edit_message_async (CmRoom              *self,
+   message = cm_room_message_event_new (CM_CONTENT_TYPE_TEXT);
+   cm_event_set_state (CM_EVENT (message), CM_EVENT_STATE_WAITING);
+   cm_room_message_event_set_edit (message, cm_event_get_id (event), text);
++  cm_room_message_event_set_mentions (message, user_ids, html);
+   cm_event_create_txn_id (CM_EVENT (message),
+                           cm_client_pop_event_id (self->client));
+   g_task_set_task_data (message_task, message, g_object_unref);
+diff --git a/src/cm-room.h b/src/cm-room.h
+index 37abb01..30f05c8 100644
+--- a/src/cm-room.h
++++ b/src/cm-room.h
+@@ -66,12 +66,21 @@ const char   *cm_room_send_text_async             (CmRoom                *self,
+                                                    GCancellable          *cancellable,
+                                                    GAsyncReadyCallback    callback,
+                                                    gpointer               user_data);
++const char   *cm_room_send_mentions_async         (CmRoom                *self,
++                                                   const char            *text,
++                                                   const char            *html,
++                                                   const char * const    *user_ids,
++                                                   GCancellable          *cancellable,
++                                                   GAsyncReadyCallback    callback,
++                                                   gpointer               user_data);
+ char         *cm_room_send_text_finish            (CmRoom                *self,
+                                                    GAsyncResult          *result,
+                                                    GError               **error);
+ void          cm_room_edit_message_async          (CmRoom                *self,
+                                                    CmEvent               *event,
+                                                    const char            *text,
++                                                   const char            *html,
++                                                   const char * const    *user_ids,
+                                                    GCancellable          *cancellable,
+                                                    GAsyncReadyCallback    callback,
+                                                    gpointer               user_data);
+diff --git a/src/events/cm-room-message-event-private.h b/src/events/cm-room-message-event-private.h
+index bc26572..a2b1356 100644
+--- a/src/events/cm-room-message-event-private.h
++++ b/src/events/cm-room-message-event-private.h
+@@ -34,6 +34,9 @@ void                cm_room_message_event_set_voice     (CmRoomMessageEvent *sel
+ void                cm_room_message_event_set_edit      (CmRoomMessageEvent *self,
+                                                          const char         *event_id,
+                                                          const char         *text);
++void                cm_room_message_event_set_mentions  (CmRoomMessageEvent *self,
++                                                         const char * const *user_ids,
++                                                         const char         *html);
+ void                cm_room_message_event_apply_edit    (CmRoomMessageEvent *self,
+                                                          CmRoomMessageEvent *edit);
+ GFile              *cm_room_message_event_get_file      (CmRoomMessageEvent *self);
+diff --git a/src/events/cm-room-message-event.c b/src/events/cm-room-message-event.c
+index 2ba9fcc..88e869c 100644
+--- a/src/events/cm-room-message-event.c
++++ b/src/events/cm-room-message-event.c
+@@ -36,6 +36,9 @@ struct _CmRoomMessageEvent
+ 
+   /* For edits: the text that replaces the one of another message */
+   char           *new_body;
++  /* For messages that are sent: who is mentioned, and the text with links */
++  char          **mentions;
++  char           *html;
+   char           *edits_id;     /* Only set for edits that are sent */
+   /* For messages that were edited */
+   gint64          edit_time;
+@@ -129,6 +132,31 @@ room_message_get_relation_json (CmRoomMessageEvent *self)
+   return child;
+ }
+ 
++static void
++room_message_add_mentions_json (CmRoomMessageEvent *self,
++                                JsonObject         *root)
++{
++  JsonObject *child;
++  JsonArray *array;
++
++  if (self->html)
++    {
++      json_object_set_string_member (root, "format", "org.matrix.custom.html");
++      json_object_set_string_member (root, "formatted_body", self->html);
++    }
++
++  if (!self->mentions)
++    return;
++
++  array = json_array_new ();
++  for (guint i = 0; self->mentions[i]; i++)
++    json_array_add_string_element (array, self->mentions[i]);
++
++  child = json_object_new ();
++  json_object_set_array_member (child, "user_ids", array);
++  json_object_set_object_member (root, "m.mentions", child);
++}
++
+ static JsonObject *
+ room_message_generate_json (CmRoomMessageEvent *self,
+                             CmRoom             *room)
+@@ -183,7 +211,11 @@ room_message_generate_json (CmRoomMessageEvent *self,
+       child = json_object_new ();
+       json_object_set_string_member (child, "msgtype", "m.text");
+       json_object_set_string_member (child, "body", self->new_body);
++      room_message_add_mentions_json (self, child);
+       json_object_set_object_member (root, "m.new_content", child);
++      /* Those who are mentioned know already, don't notify them again */
++      if (self->mentions)
++        json_object_set_object_member (root, "m.mentions", json_object_new ());
+       json_object_set_object_member (root, "m.relates_to",
+                                      room_message_get_relation_json (self));
+     }
+@@ -191,6 +223,7 @@ room_message_generate_json (CmRoomMessageEvent *self,
+     {
+       json_object_set_string_member (root, "msgtype", "m.text");
+       json_object_set_string_member (root, "body", body);
++      room_message_add_mentions_json (self, root);
+     }
+ 
+   if (cm_room_is_encrypted (room))
+@@ -274,6 +307,8 @@ cm_room_message_event_finalize (GObject *object)
+   g_free (self->mxc_uri);
+   g_free (self->mime_type);
+   g_free (self->new_body);
++  g_strfreev (self->mentions);
++  g_free (self->html);
+   g_free (self->edits_id);
+   g_free (self->file_path);
+   g_clear_object (&self->file);
+@@ -476,6 +511,26 @@ cm_room_message_event_set_edit (CmRoomMessageEvent *self,
+   g_set_str (&self->new_body, text);
+ }
+ 
++/*
++ * cm_room_message_event_set_mentions:
++ * @self: A text message or an edit, to be sent
++ * @user_ids: (nullable) (array zero-terminated=1): The Matrix IDs of the users
++ *   that are mentioned in the text
++ * @html: (nullable): The text as HTML, with links for the mentions
++ */
++void
++cm_room_message_event_set_mentions (CmRoomMessageEvent *self,
++                                    const char * const *user_ids,
++                                    const char         *html)
++{
++  g_return_if_fail (CM_IS_ROOM_MESSAGE_EVENT (self));
++  g_return_if_fail (self->type == CM_CONTENT_TYPE_TEXT);
++
++  g_strfreev (self->mentions);
++  self->mentions = user_ids && *user_ids ? g_strdupv ((char **)user_ids) : NULL;
++  g_set_str (&self->html, html);
++}
++
+ /**
+  * cm_room_message_event_is_edit:
+  * @self: The message

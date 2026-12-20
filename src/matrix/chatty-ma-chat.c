@@ -20,6 +20,7 @@
 
 #include "chatty-file.h"
 #include "chatty-ma-buddy.h"
+#include "chatty-mentions.h"
 #include "chatty-ma-chat.h"
 #include "chatty-log.h"
 
@@ -576,10 +577,16 @@ chatty_ma_chat_send_message_async (ChattyChat          *chat,
                                           ma_chat_send_message_cb, g_steal_pointer (&task));
     }
   } else {
-    event_id = cm_room_send_text_async (self->cm_room,
-                                        chatty_message_get_text (message),
-                                        NULL,
-                                        ma_chat_send_message_cb, g_steal_pointer (&task));
+    g_auto(GStrv) user_ids = NULL;
+    g_autofree char *html = NULL;
+
+    user_ids = chatty_mentions_parse (G_LIST_MODEL (self->buddy_list),
+                                      chatty_message_get_text (message), &html);
+    event_id = cm_room_send_mentions_async (self->cm_room,
+                                            chatty_message_get_text (message),
+                                            html, (const char * const *)user_ids,
+                                            NULL,
+                                            ma_chat_send_message_cb, g_steal_pointer (&task));
   }
   g_object_set_data_full (G_OBJECT (message), "event-id", g_strdup (event_id), g_free);
 }
@@ -688,6 +695,8 @@ chatty_ma_chat_edit_message_async (ChattyChat          *chat,
 {
   ChattyMaChat *self = (ChattyMaChat *)chat;
   g_autoptr(GTask) task = NULL;
+  g_auto(GStrv) user_ids = NULL;
+  g_autofree char *html = NULL;
   CmEvent *event;
 
   g_assert (CHATTY_IS_MA_CHAT (self));
@@ -703,7 +712,9 @@ chatty_ma_chat_edit_message_async (ChattyChat          *chat,
     return;
   }
 
-  cm_room_edit_message_async (self->cm_room, event, text, NULL,
+  user_ids = chatty_mentions_parse (G_LIST_MODEL (self->buddy_list), text, &html);
+  cm_room_edit_message_async (self->cm_room, event, text,
+                              html, (const char * const *)user_ids, NULL,
                               ma_chat_edit_message_cb,
                               g_steal_pointer (&task));
 }

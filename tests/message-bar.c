@@ -18,6 +18,7 @@
 
 #include "chatty-chat.h"
 #include "chatty-voice-recorder.h"
+#include "chatty-xmpp-buddy.h"
 #include "chatty-xmpp-chat.h"
 
 static gboolean is_fake_xmpp_chat (gpointer chat);
@@ -87,6 +88,7 @@ struct _TestChat
   ChattyChat     parent_instance;
   TestAccount   *account;
   ChattyMessage *sent;
+  GListStore    *users;
   guint          n_sent;
   gboolean       is_sms;
   gboolean       fail;
@@ -144,6 +146,18 @@ test_chat_send_message_finish (ChattyChat    *chat,
   return g_task_propagate_boolean (G_TASK (result), error);
 }
 
+/* Any item with a name does */
+static GListModel *
+test_chat_get_users (ChattyChat *chat)
+{
+  TestChat *self = TEST_CHAT (chat);
+
+  if (!self->users)
+    self->users = g_list_store_new (CHATTY_TYPE_ITEM);
+
+  return G_LIST_MODEL (self->users);
+}
+
 static void
 test_chat_finalize (GObject *object)
 {
@@ -151,6 +165,7 @@ test_chat_finalize (GObject *object)
 
   g_clear_object (&self->account);
   g_clear_object (&self->sent);
+  g_clear_object (&self->users);
   G_OBJECT_CLASS (test_chat_parent_class)->finalize (object);
 }
 
@@ -165,6 +180,7 @@ test_chat_class_init (TestChatClass *klass)
   chat_class->get_account = test_chat_get_account;
   chat_class->has_file_upload = test_chat_has_file_upload;
   chat_class->get_chat_name = test_chat_get_chat_name;
+  chat_class->get_users = test_chat_get_users;
   chat_class->send_message_async = test_chat_send_message_async;
   chat_class->send_message_finish = test_chat_send_message_finish;
 }
@@ -484,6 +500,72 @@ test_quote (Fixture       *fixture,
   wait_ms (SAVE_TIMEOUT + 200);
 }
 
+static guint
+count_mentions (ChattyMessageBar *bar)
+{
+  guint n = 0;
+
+  if (!gtk_widget_get_visible (bar->mention_list))
+    return 0;
+
+  while (gtk_list_box_get_row_at_index (GTK_LIST_BOX (bar->mention_list), n))
+    n++;
+
+  return n;
+}
+
+static void
+test_mention (Fixture       *fixture,
+              gconstpointer  unused)
+{
+  ChattyMessageBar *bar = fixture->bar;
+  GtkTextBuffer *buffer = GTK_TEXT_BUFFER (bar->message_buffer);
+  GListModel *users = chatty_chat_get_users (CHATTY_CHAT (fixture->chat));
+  const char *names[] = { "Ann", "Ann Lee", "Bob", "Carl", "Dora" };
+  g_autofree char *text = NULL;
+
+  /* Nobody is there yet */
+  gtk_text_buffer_set_text (buffer, "hi @", -1);
+  g_assert_cmpuint (count_mentions (bar), ==, 0);
+
+  for (guint i = 0; i < G_N_ELEMENTS (names); i++) {
+    g_autofree char *address = g_strconcat ("room@example.org/", names[i], NULL);
+    g_autoptr(ChattyXmppBuddy) buddy = chatty_xmpp_buddy_new (address, names[i]);
+
+    g_list_store_append (G_LIST_STORE (users), buddy);
+  }
+  g_assert_cmpuint (count_mentions (bar), ==, MAX_MENTIONS);
+  wait_ms (200);
+  save_picture (fixture, "mention");
+
+  gtk_text_buffer_insert_at_cursor (buffer, "ann", -1);
+  g_assert_cmpuint (count_mentions (bar), ==, 2);
+  gtk_text_buffer_insert_at_cursor (buffer, " l", -1);
+  g_assert_cmpuint (count_mentions (bar), ==, 1);
+  g_signal_emit_by_name (bar->mention_list, "row-activated",
+                         gtk_list_box_get_row_at_index (GTK_LIST_BOX (bar->mention_list), 0));
+  g_assert_cmpuint (count_mentions (bar), ==, 0);
+  text = get_text (bar);
+  g_assert_cmpstr (text, ==, "hi @Ann Lee ");
+
+  /* Not while entering something else */
+  gtk_text_buffer_set_text (buffer, "mail@", -1);
+  g_assert_cmpuint (count_mentions (bar), ==, 0);
+  gtk_text_buffer_set_text (buffer, "@nobody", -1);
+  g_assert_cmpuint (count_mentions (bar), ==, 0);
+  gtk_text_buffer_set_text (buffer, "@Ann\nnext", -1);
+  g_assert_cmpuint (count_mentions (bar), ==, 0);
+
+  /* Gone with the message */
+  gtk_text_buffer_set_text (buffer, "@b", -1);
+  g_assert_cmpuint (count_mentions (bar), ==, 1);
+  click (bar->send_message_button);
+  g_assert_cmpuint (count_mentions (bar), ==, 0);
+
+  /* The draft has to be saved before the history gets closed */
+  wait_ms (SAVE_TIMEOUT + 200);
+}
+
 int
 main (int   argc,
       char *argv[])
@@ -505,6 +587,7 @@ main (int   argc,
   ADD ("send-again", test_send_again);
   ADD ("leave", test_leave);
   ADD ("quote", test_quote);
+  ADD ("mention", test_mention);
 
   return g_test_run ();
 }

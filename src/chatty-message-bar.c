@@ -29,6 +29,8 @@
 #include "chatty-account.h"
 #include "chatty-audio-player.h"
 #include "chatty-attachments-bar.h"
+#include "chatty-avatar.h"
+#include "chatty-mentions.h"
 #include "chatty-entry.h"
 #include "chatty-history.h"
 #include "chatty-log.h"
@@ -53,6 +55,7 @@ struct _ChattyMessageBar
   GtkWidget     *send_message_button;
   GtkWidget     *record_button;
   GtkWidget     *input_box;
+  GtkWidget     *mention_list;
 
   GtkWidget     *voice_box;
   GtkWidget     *voice_icon;
@@ -74,6 +77,8 @@ struct _ChattyMessageBar
 };
 
 
+/* As many as fit above the keyboard of a phone */
+#define MAX_MENTIONS      4
 #define SAVE_TIMEOUT      300 /* milliseconds */
 /* A double tap on the record button must not send what it recorded */
 #define SHORTEST_VOICE    500 /* milliseconds */
@@ -546,6 +551,155 @@ chatty_update_typing_status (ChattyMessageBar *self)
   chatty_chat_set_typing (self->chat, is_typing);
 }
 
+/* Get the "@" in front of the cursor and what's entered after it. Returns
+ * %NULL if the user isn't about to mention somebody. */
+static char *
+message_bar_get_mention_query (ChattyMessageBar *self,
+                               GtkTextIter      *start,
+                               GtkTextIter      *end)
+{
+  GtkTextBuffer *buffer = GTK_TEXT_BUFFER (self->message_buffer);
+  GtkTextIter previous;
+
+  gtk_text_buffer_get_iter_at_mark (buffer, end, gtk_text_buffer_get_insert (buffer));
+  *start = *end;
+
+  while (!gtk_text_iter_starts_line (start)) {
+    gtk_text_iter_backward_char (start);
+    if (gtk_text_iter_get_char (start) != '@')
+      continue;
+
+    /* Not in mail addresses */
+    previous = *start;
+    if (gtk_text_iter_backward_char (&previous) &&
+        g_unichar_isalnum (gtk_text_iter_get_char (&previous)))
+      return NULL;
+
+    previous = *start;
+    gtk_text_iter_forward_char (&previous);
+
+    return gtk_text_buffer_get_text (buffer, &previous, end, FALSE);
+  }
+
+  return NULL;
+}
+
+static GtkWidget *
+message_bar_mention_row_new (ChattyItem *user)
+{
+  GtkWidget *row, *box, *avatar, *label;
+  const char *username;
+
+  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
+  gtk_widget_set_margin_start (box, 9);
+  gtk_widget_set_margin_end (box, 9);
+  gtk_widget_set_margin_top (box, 6);
+  gtk_widget_set_margin_bottom (box, 6);
+
+  avatar = g_object_new (CHATTY_TYPE_AVATAR, "size", 28, NULL);
+  chatty_avatar_set_item (CHATTY_AVATAR (avatar), user);
+  gtk_box_append (GTK_BOX (box), avatar);
+
+  label = gtk_label_new (chatty_item_get_name (user));
+  gtk_label_set_single_line_mode (GTK_LABEL (label), TRUE);
+  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
+  gtk_box_append (GTK_BOX (box), label);
+
+  /* Names aren't unique. The username of XMPP members is the room. */
+  username = chatty_item_get_username (user);
+  if (username && *username == '@') {
+    label = gtk_label_new (username);
+    gtk_label_set_single_line_mode (GTK_LABEL (label), TRUE);
+    gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_label_set_xalign (GTK_LABEL (label), 1.0);
+    gtk_widget_set_hexpand (label, TRUE);
+    gtk_widget_add_css_class (label, "dim-label");
+    gtk_widget_add_css_class (label, "caption");
+    gtk_box_append (GTK_BOX (box), label);
+  }
+
+  row = gtk_list_box_row_new ();
+  /* The keyboard has to stay open */
+  gtk_widget_set_focusable (row, FALSE);
+  gtk_widget_set_focus_on_click (row, FALSE);
+  gtk_list_box_row_set_child (GTK_LIST_BOX_ROW (row), box);
+  g_object_set_data_full (G_OBJECT (row), "user", g_object_ref (user), g_object_unref);
+
+  return row;
+}
+
+static void
+message_bar_update_mentions (ChattyMessageBar *self)
+{
+  g_autoptr(GPtrArray) users = NULL;
+  g_autofree char *query = NULL;
+  GtkTextIter start, end;
+
+  gtk_list_box_remove_all (GTK_LIST_BOX (self->mention_list));
+
+  if (self->chat && !self->draft_is_loading &&
+      chatty_item_get_protocols (CHATTY_ITEM (self->chat)) & (CHATTY_PROTOCOL_MATRIX | CHATTY_PROTOCOL_XMPP))
+    query = message_bar_get_mention_query (self, &start, &end);
+
+  if (query) {
+    ChattyAccount *account = chatty_chat_get_account (self->chat);
+    GListModel *members;
+
+    /* Until now it was enough to know those who wrote something */
+    if (CHATTY_IS_MA_CHAT (self->chat))
+      chatty_ma_chat_load_members (CHATTY_MA_CHAT (self->chat));
+
+    members = chatty_chat_get_users (self->chat);
+    if (members)
+      users = chatty_mentions_find (members, query,
+                                    account ? chatty_item_get_username (CHATTY_ITEM (account)) : NULL,
+                                    MAX_MENTIONS);
+  }
+
+  for (guint i = 0; users && i < users->len; i++)
+    gtk_list_box_append (GTK_LIST_BOX (self->mention_list),
+                         message_bar_mention_row_new (users->pdata[i]));
+
+  gtk_widget_set_visible (self->mention_list, users && users->len);
+}
+
+/* The members of a chat are loaded when they are needed */
+static void
+message_bar_members_changed_cb (ChattyMessageBar *self)
+{
+  message_bar_update_mentions (self);
+}
+
+static void
+message_bar_mention_activated_cb (ChattyMessageBar *self,
+                                  GtkListBoxRow    *row)
+{
+  GtkTextBuffer *buffer = GTK_TEXT_BUFFER (self->message_buffer);
+  g_autoptr(ChattyItem) user = NULL;
+  g_autofree char *query = NULL;
+  g_autofree char *text = NULL;
+  GtkTextIter start, end;
+
+  g_assert (CHATTY_IS_MESSAGE_BAR (self));
+
+  user = g_object_ref (g_object_get_data (G_OBJECT (row), "user"));
+  query = message_bar_get_mention_query (self, &start, &end);
+  if (!query || !self->chat)
+    return;
+
+  text = chatty_mentions_get_text (chatty_chat_get_users (self->chat), user);
+
+  gtk_text_buffer_begin_user_action (buffer);
+  gtk_text_buffer_delete (buffer, &start, &end);
+  gtk_text_buffer_insert (buffer, &start, text, -1);
+  gtk_text_buffer_insert (buffer, &start, " ", -1);
+  gtk_text_buffer_end_user_action (buffer);
+
+  gtk_list_box_remove_all (GTK_LIST_BOX (self->mention_list));
+  gtk_widget_set_visible (self->mention_list, FALSE);
+  gtk_widget_grab_focus (self->message_input);
+}
+
 static void
 message_bar_attachment_revealer_notify_cb (ChattyMessageBar *self)
 {
@@ -569,6 +723,7 @@ message_bar_input_changed_cb (ChattyMessageBar *self)
 
   g_clear_handle_id (&self->save_timeout_id, g_source_remove);
   message_bar_update_buttons (self);
+  message_bar_update_mentions (self);
 
   if (!self->draft_is_loading)
     self->save_timeout_id = g_timeout_add (SAVE_TIMEOUT,
@@ -885,6 +1040,7 @@ chatty_message_bar_class_init (ChattyMessageBarClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, message_buffer);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, record_button);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, input_box);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, mention_list);
 
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, voice_box);
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, voice_icon);
@@ -893,6 +1049,7 @@ chatty_message_bar_class_init (ChattyMessageBarClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMessageBar, send_voice_button);
 
   gtk_widget_class_bind_template_callback (widget_class, message_bar_attachment_revealer_notify_cb);
+  gtk_widget_class_bind_template_callback (widget_class, message_bar_mention_activated_cb);
   gtk_widget_class_bind_template_callback (widget_class, message_bar_input_changed_cb);
   gtk_widget_class_bind_template_callback (widget_class, message_bar_send_file_button_clicked_cb);
   gtk_widget_class_bind_template_callback (widget_class, message_bar_send_message_button_clicked_cb);
@@ -997,6 +1154,10 @@ chatty_message_bar_set_chat (ChattyMessageBar *self,
     g_signal_handlers_disconnect_by_func (self->chat,
                                           chatty_message_chat_encrypt_changed_cb,
                                           self);
+    if (chatty_chat_get_users (self->chat))
+      g_signal_handlers_disconnect_by_func (chatty_chat_get_users (self->chat),
+                                            message_bar_members_changed_cb,
+                                            self);
   }
 
   gtk_widget_set_sensitive (self->message_input, !!chat);
@@ -1017,12 +1178,17 @@ chatty_message_bar_set_chat (ChattyMessageBar *self,
   if (chat != self->chat) {
     message_bar_drop_recorder (self, TRUE);
     message_bar_update_voice (self);
+    gtk_widget_set_visible (self->mention_list, FALSE);
   }
 
   if (!g_set_object (&self->chat, chat) || !chat)
     return;
 
   message_bar_update_buttons (self);
+  if (chatty_chat_get_users (chat))
+    g_signal_connect_object (chatty_chat_get_users (chat), "items-changed",
+                             G_CALLBACK (message_bar_members_changed_cb),
+                             self, G_CONNECT_SWAPPED);
 
   protocol = chatty_item_get_protocols (CHATTY_ITEM (chat));
   if (protocol == CHATTY_PROTOCOL_MMS_SMS) {

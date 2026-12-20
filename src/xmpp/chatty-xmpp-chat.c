@@ -448,6 +448,8 @@ xmpp_chat_members_changed_cb (ChattyXmppChat *self,
     member = g_list_model_get_item (model, i);
     buddy = chatty_xmpp_buddy_new (chatty_dino_member_get_jid (member),
                                    chatty_dino_member_get_name (member));
+    g_object_set_data (G_OBJECT (buddy), "is-self",
+                       GINT_TO_POINTER (chatty_dino_member_get_is_self (member)));
     if (self->account)
       chatty_xmpp_buddy_set_dino_account (buddy,
                                           chatty_xmpp_account_get_dino_account (CHATTY_XMPP_ACCOUNT (self->account)));
