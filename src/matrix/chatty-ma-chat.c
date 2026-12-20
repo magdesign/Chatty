@@ -47,7 +47,7 @@ struct _ChattyMaChat
   CmRoom           *cm_room;
 
   ChattyItemState visibility_state;
-  int             unread_count;
+  time_t          last_message_time;
   guint          history_is_loading : 1;
 
   guint          buddy_typing : 1;
@@ -1098,6 +1098,7 @@ events_list_changed_cb (ChattyMaChat *self,
                         GListModel   *model)
 {
   g_autoptr(GPtrArray) items = NULL;
+  time_t last_message_time;
 
   g_assert (CHATTY_IS_CHAT (self));
   g_assert (G_IS_LIST_MODEL (model));
@@ -1136,7 +1137,12 @@ events_list_changed_cb (ChattyMaChat *self,
   if (chatty_chat_get_unread_count (CHATTY_CHAT (self)))
     chatty_chat_show_notification (CHATTY_CHAT (self), NULL);
   g_signal_emit_by_name (self, "changed", 0);
-  g_object_notify (G_OBJECT (self), "last-message-time");
+
+  last_message_time = chatty_chat_get_last_msg_time (CHATTY_CHAT (self));
+  if (last_message_time != self->last_message_time) {
+    self->last_message_time = last_message_time;
+    g_object_notify (G_OBJECT (self), "last-message-time");
+  }
 }
 
 ChattyMaChat *

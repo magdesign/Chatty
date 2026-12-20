@@ -556,6 +556,22 @@ ma_account_chat_name_changed_cb (ChattyMaAccount *self,
   ma_account_update_direct_chat (self, chat);
 }
 
+/* The chat lists built on ours are sorted by the time of the last message,
+ * tell them to have a look at the chat again */
+static void
+ma_account_chat_time_changed_cb (ChattyMaAccount *self,
+                                 GParamSpec      *pspec,
+                                 ChattyChat      *chat)
+{
+  guint position;
+
+  g_assert (CHATTY_IS_MA_ACCOUNT (self));
+  g_assert (CHATTY_IS_CHAT (chat));
+
+  if (chatty_utils_get_item_position (G_LIST_MODEL (self->chat_list), chat, &position))
+    g_list_model_items_changed (G_LIST_MODEL (self->chat_list), position, 1, 1);
+}
+
 /* The room or the key verification @chat is for */
 static gpointer
 ma_account_chat_get_source (ChattyChat *chat)
@@ -661,6 +677,9 @@ ma_account_sync_chats (ChattyMaAccount *self)
                                self, G_CONNECT_SWAPPED);
       g_signal_connect_object (chat, "notify::name",
                                G_CALLBACK (ma_account_chat_name_changed_cb),
+                               self, G_CONNECT_SWAPPED);
+      g_signal_connect_object (chat, "notify::last-message-time",
+                               G_CALLBACK (ma_account_chat_time_changed_cb),
                                self, G_CONNECT_SWAPPED);
       if (self->contacts_requested)
         chatty_ma_chat_load_members (CHATTY_MA_CHAT (chat));
