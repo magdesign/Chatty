@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 11:37:41 +0200
+Subject: [PATCH 16/16] room: Forget unread messages at once, and keep trying
+ to tell the server
+
+The messages stayed unread until the server took the read marker. Some
+servers fail to set the two markers at once with an internal error, so
+they stayed unread for good. Don't wait for the server, and send the read
+receipt alone if it can't set both.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-room.c | 40 +++++++++++++++++++++++++++++++---------
+ 1 file changed, 31 insertions(+), 9 deletions(-)
+
+diff --git a/src/cm-room.c b/src/cm-room.c
+index ea675f6..36cac41 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -2741,15 +2741,25 @@ room_set_read_marker_cb (GObject      *obj,
+   object = g_task_propagate_pointer (G_TASK (result), &error);
+   CM_TRACE ("(%p) Set read marker %s", self, CM_LOG_SUCCESS (!error));
+ 
+-  /* Don't wait for the server to tell the same */
+-  if (!error && room_is_read_up_to (self, g_task_get_task_data (task)) &&
+-      (self->unread_count || self->has_unread_messages))
+-    {
+-      self->unread_count = 0;
+-      self->has_unread_messages = FALSE;
+-      self->db_save_pending = TRUE;
+-      cm_room_save (self);
+-      g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_UNREAD_COUNT]);
++  /* Some servers fail to set both markers at once. The receipt is what the
++   * number of unread messages depends on, so try that alone. */
++  if (error && error->domain == CM_ERROR && !g_object_get_data (G_OBJECT (task), "receipt-only"))
++    {
++      g_autofree char *event_id = NULL;
++      g_autofree char *uri = NULL;
++
++      g_debug ("(%p) Set read marker failed: %s, trying a receipt", self, error->message);
++      g_clear_error (&error);
++      g_object_set_data (G_OBJECT (task), "receipt-only", GINT_TO_POINTER (TRUE));
++
++      event_id = g_uri_escape_string (g_task_get_task_data (task), NULL, FALSE);
++      uri = g_strdup_printf ("/_matrix/client/v3/rooms/%s/receipt/m.read/%s",
++                             self->room_id, event_id);
++      cm_net_send_json_async (cm_client_get_net (self->client), 0, json_object_new (),
++                              uri, SOUP_METHOD_POST,
++                              NULL, NULL, room_set_read_marker_cb,
++                              g_steal_pointer (&task));
++      return;
+     }
+ 
+   if (error)
+@@ -2776,6 +2786,7 @@ cm_room_set_read_marker_async (CmRoom              *self,
+ 
+   fully_read_id = cm_event_get_id (fully_read_event);
+   read_receipt_id = cm_event_get_id (read_receipt_event);
++  g_return_if_fail (fully_read_id && read_receipt_id);
+ 
+   root = json_object_new ();
+   json_object_set_string_member (root, "m.fully_read", fully_read_id);
+@@ -2790,6 +2801,17 @@ cm_room_set_read_marker_async (CmRoom              *self,
+   cm_net_send_json_async (cm_client_get_net (self->client), 0, root,
+                           uri, SOUP_METHOD_POST,
+                           NULL, NULL, room_set_read_marker_cb, task);
++
++  /* The user has read it, whatever the server says */
++  if (room_is_read_up_to (self, read_receipt_id) &&
++      (self->unread_count || self->has_unread_messages))
++    {
++      self->unread_count = 0;
++      self->has_unread_messages = FALSE;
++      self->db_save_pending = TRUE;
++      cm_room_save (self);
++      g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_UNREAD_COUNT]);
++    }
+ }
+ 
+ gboolean
