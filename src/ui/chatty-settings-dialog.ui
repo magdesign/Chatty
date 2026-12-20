@@ -390,7 +390,9 @@
                                 <child>
                                   <object class="GtkEntry" id="phone_number_entry">
                                     <property name="valign">center</property>
-                                    <property name="width-chars">25</property>
+                                    <!-- Has to fit on a phone with large text, too -->
+                                    <property name="width-chars">8</property>
+                                    <property name="max-width-chars">25</property>
                                     <property name="input-purpose">phone</property>
                                     <property name="placeholder-text" translatable="yes">Your modem&apos;s phone number</property>
                                     <signal name="changed" handler="settings_phone_number_entry_changed_cb" swapped="yes"/>
@@ -404,7 +406,8 @@
                                 <child>
                                   <object class="GtkEntry" id="carrier_mmsc_entry">
                                     <property name="valign">center</property>
-                                    <property name="width-chars">25</property>
+                                    <property name="width-chars">8</property>
+                                    <property name="max-width-chars">25</property>
                                     <property name="placeholder-text">http://carriermmsc.invalid/</property>
                                   </object>
                                 </child>
@@ -416,7 +419,8 @@
                                 <child>
                                   <object class="GtkEntry" id="mms_apn_entry">
                                     <property name="valign">center</property>
-                                    <property name="width-chars">25</property>
+                                    <property name="width-chars">8</property>
+                                    <property name="max-width-chars">25</property>
                                     <property name="placeholder-text">apn.invalid</property>
                                   </object>
                                 </child>
@@ -427,7 +431,8 @@
                                 <property name="title" translatable="yes">Proxy</property>
                                 <child>
                                   <object class="GtkEntry" id="mms_proxy_entry">
-                                    <property name="width-chars">25</property>
+                                    <property name="width-chars">8</property>
+                                    <property name="max-width-chars">25</property>
                                     <property name="valign">center</property>
                                   </object>
                                 </child>
@@ -472,7 +477,8 @@
                                 <child>
                                   <object class="GtkEntry" id="current_pgp_user_id_entry">
                                     <property name="valign">center</property>
-                                    <property name="width-chars">25</property>
+                                    <property name="width-chars">8</property>
+                                    <property name="max-width-chars">25</property>
                                     <property name="placeholder-text" translatable="yes">foo@example.com</property>
                                     <property name="buffer">current_pgp_user_id_entry_buffer</property>
                                   </object>
@@ -485,7 +491,8 @@
                                 <child>
                                   <object class="GtkEntry" id="current_pgp_public_key_fingerprint_entry">
                                     <property name="valign">center</property>
-                                    <property name="width-chars">25</property>
+                                    <property name="width-chars">8</property>
+                                    <property name="max-width-chars">25</property>
                                     <property name="placeholder-text" translatable="yes">Optional</property>
                                     <property name="buffer">current_pgp_public_key_fingerprint_entry_buffer</property>
                                   </object>
@@ -513,7 +520,8 @@
                                 <child>
                                   <object class="GtkEntry" id="generate_pgp_user_id_entry">
                                     <property name="valign">center</property>
-                                    <property name="width-chars">25</property>
+                                    <property name="width-chars">8</property>
+                                    <property name="max-width-chars">25</property>
                                     <property name="buffer">generate_pgp_user_id_entry_buffer</property>
                                   </object>
                                 </child>
@@ -525,7 +533,8 @@
                                 <child>
                                   <object class="GtkEntry" id="generate_pgp_public_key_fingerprint_entry">
                                     <property name="valign">center</property>
-                                    <property name="width-chars">25</property>
+                                    <property name="width-chars">8</property>
+                                    <property name="max-width-chars">25</property>
                                     <property name="placeholder-text">Phone Number or Email</property>
                                     <property name="buffer">generate_pgp_public_key_fingerprint_entry_buffer</property>
                                   </object>
@@ -538,7 +547,8 @@
                                 <child>
                                   <object class="GtkEntry" id="generate_pgp_passphrase_entry">
                                     <property name="valign">center</property>
-                                    <property name="width-chars">25</property>
+                                    <property name="width-chars">8</property>
+                                    <property name="max-width-chars">25</property>
                                     <property name="input-purpose">GTK_INPUT_PURPOSE_PASSWORD</property>
                                     <property name="visibility">false</property>
                                     <property name="buffer">generate_pgp_passphrase_entry_buffer</property>
