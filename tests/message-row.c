@@ -150,6 +150,34 @@ new_sent_message (const char *event_id)
   return chatty_message_new_from_event (CHATTY_ITEM (user), event);
 }
 
+/* Private */
+void cm_event_set_key_from_backup (CmEvent  *self,
+                                   gboolean  from_backup);
+
+static void
+test_message_row_backup (void)
+{
+  g_autoptr(ChattyMessage) message = NULL;
+  GtkWidget *row, *footer;
+
+  message = new_sent_message ("$event");
+  row = g_object_ref_sink (chatty_message_row_new (message, CHATTY_PROTOCOL_MATRIX, TRUE));
+  footer = CHATTY_MESSAGE_ROW (row)->footer_label;
+  g_assert_null (strstr (gtk_label_get_text (GTK_LABEL (footer)), "From backup"));
+  chatty_message_row_hide_footer (CHATTY_MESSAGE_ROW (row));
+  g_assert_false (gtk_widget_get_visible (footer));
+  g_object_unref (row);
+
+  /* Nobody knows who those are from, so that's always shown */
+  cm_event_set_key_from_backup (chatty_message_get_cm_event (message), TRUE);
+  row = g_object_ref_sink (chatty_message_row_new (message, CHATTY_PROTOCOL_MATRIX, TRUE));
+  footer = CHATTY_MESSAGE_ROW (row)->footer_label;
+  g_assert_nonnull (strstr (gtk_label_get_text (GTK_LABEL (footer)), "From backup"));
+  chatty_message_row_hide_footer (CHATTY_MESSAGE_ROW (row));
+  g_assert_true (gtk_widget_get_visible (footer));
+  g_object_unref (row);
+}
+
 static void
 delete_requested_cb (ChattyMessageRow *row,
                      ChattyMessage    *message,
@@ -351,6 +379,7 @@ main (int   argc,
   g_test_add_func ("/message-text/markup", test_message_text_markup);
   g_test_add_func ("/message-row/redacted", test_message_row_redacted);
   g_test_add_func ("/message-row/delete", test_message_row_delete);
+  g_test_add_func ("/message-row/backup", test_message_row_backup);
   g_test_add_func ("/message-row/edit", test_message_row_edit);
   g_test_add_func ("/message-row/quote", test_message_row_quote);
   g_test_add_func ("/message-row/user", test_message_row_user);

@@ -199,6 +199,8 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
 {
   g_autofree char *time_str = NULL;
   g_autofree char *footer = NULL;
+  gboolean is_restored;
+  CmEvent *event;
   const char *status_str = "", *time_signal, *error_text;
   ChattyMsgStatus status;
   time_t time_stamp;
@@ -206,7 +208,12 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
   g_assert (CHATTY_IS_MESSAGE_ROW (self));
   g_assert (self->message);
 
-  if (self->force_hide_footer) {
+  event = chatty_message_get_cm_event (self->message);
+  is_restored = event && cm_event_is_key_from_backup (event);
+
+  /* Always tell when it's not certain who wrote the message */
+  if (self->force_hide_footer && !is_restored) {
+    gtk_widget_set_visible (self->footer_label, FALSE);
     g_clear_signal_handler (&self->clock_id, chatty_clock_get_default ());
     g_object_set_data (G_OBJECT (self), "time-signal", NULL);
 
@@ -237,6 +244,14 @@ chatty_message_row_update_footer (ChattyMessageRow *self)
     footer = g_strconcat (_("Edited"), " · ", time_str, status_str, NULL);
   else
     footer = g_strconcat (time_str, status_str, NULL);
+
+  if (is_restored) {
+    g_autofree char *old_footer = g_steal_pointer (&footer);
+
+    /* TRANSLATORS: The message was decrypted with a key from the key backup */
+    footer = g_strconcat (_("From backup"), " · ", old_footer, NULL);
+  }
+
   gtk_label_set_markup (GTK_LABEL (self->footer_label), footer);
   gtk_widget_set_visible (self->footer_label, footer && *footer);
 
@@ -776,7 +791,7 @@ chatty_message_row_hide_footer (ChattyMessageRow *self)
   g_return_if_fail (CHATTY_IS_MESSAGE_ROW (self));
 
   self->force_hide_footer = TRUE;
-  gtk_widget_set_visible (self->footer_label, FALSE);
+  chatty_message_row_update_footer (self);
 }
 
 void

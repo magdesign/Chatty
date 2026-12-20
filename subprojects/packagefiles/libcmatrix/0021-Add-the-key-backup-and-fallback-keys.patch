@@ -1,0 +1,4113 @@
+From fcb67fc36c81a2236c3611d367674262c660adf5 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Sun, 20 Dec 2026 13:04:20 +0200
+Subject: [PATCH] Add the key backup and fallback keys
+
+Restore missing room keys from the backup on the server and save new ones
+to it, see cm_client_enable_key_backup_async(). It's off until the user
+enters the recovery key or passphrase. Keys are only ever encrypted for the
+key that's made from what the user entered, not for the one the server
+tells. Keys from the backup never replace others, unless they are provably
+for the same session. Events decrypted with them are marked, as nobody
+knows who made them.
+
+Upload a fallback key, which is used when there are no one time keys left.
+
+Also
+- decrypt events when their key arrives after them
+- decrypt own events after a restart. The session to decrypt them replaced
+  the one to encrypt in the database, and was lost after the next message
+- remember the room of keys that arrive before the room is known
+- upload the device keys again if that failed
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cm-backup-crypto-private.h          |  35 +
+ src/cm-backup-crypto.c                  | 480 ++++++++++++
+ src/cm-backup-private.h                 |  41 +
+ src/cm-backup.c                         | 968 ++++++++++++++++++++++++
+ src/cm-client-private.h                 |   6 +
+ src/cm-client.c                         | 271 ++++++-
+ src/cm-client.h                         |  13 +
+ src/cm-db-private.h                     |  28 +
+ src/cm-db.c                             | 516 +++++++++++--
+ src/cm-enc-private.h                    |  10 +
+ src/cm-enc.c                            | 274 ++++++-
+ src/cm-enums.h                          |  15 +
+ src/cm-olm-private.h                    |  13 +
+ src/cm-olm.c                            | 146 +++-
+ src/cm-room-private.h                   |   2 +
+ src/cm-room.c                           |  11 +
+ src/cm-secret-store.c                   |  17 +-
+ src/cm-types.h                          |   1 +
+ src/events/cm-event-private.h           |   2 +
+ src/events/cm-event.c                   |  30 +
+ src/events/cm-event.h                   |   1 +
+ src/events/cm-room-event-list-private.h |   4 +
+ src/events/cm-room-event-list.c         | 137 +++-
+ src/meson.build                         |   2 +
+ tests/backup-crypto.c                   | 179 +++++
+ tests/enc-chat.c                        | 119 +++
+ tests/meson.build                       |   1 +
+ 27 files changed, 3224 insertions(+), 98 deletions(-)
+ create mode 100644 src/cm-backup-crypto-private.h
+ create mode 100644 src/cm-backup-crypto.c
+ create mode 100644 src/cm-backup-private.h
+ create mode 100644 src/cm-backup.c
+ create mode 100644 tests/backup-crypto.c
+
+diff --git a/src/cm-backup-crypto-private.h b/src/cm-backup-crypto-private.h
+new file mode 100644
+index 0000000..12e5b6b
+--- /dev/null
++++ b/src/cm-backup-crypto-private.h
+@@ -0,0 +1,35 @@
++/* cm-backup-crypto-private.h
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#pragma once
++
++#include <glib.h>
++#include <json-glib/json-glib.h>
++
++G_BEGIN_DECLS
++
++#define CM_BACKUP_KEY_SIZE 32
++
++/* Keys are in secure memory, free with gcry_free() */
++guint8     *cm_backup_decode_recovery_key  (const char    *recovery_key);
++guint8     *cm_backup_key_from_passphrase  (const char    *passphrase,
++                                            const char    *salt,
++                                            gint64         iterations);
++char       *cm_backup_get_public_key       (const guint8  *key);
++char       *cm_backup_key_to_string        (const guint8  *key);
++guint8     *cm_backup_key_from_string      (const char    *str);
++
++gboolean    cm_backup_check_storage_key    (const guint8  *storage_key,
++                                            JsonObject    *description);
++char       *cm_backup_decrypt_secret       (const guint8  *storage_key,
++                                            const char    *name,
++                                            JsonObject    *secret);
++
++JsonObject *cm_backup_encrypt              (const char    *public_key,
++                                            const char    *plaintext);
++char       *cm_backup_decrypt              (const guint8  *key,
++                                            JsonObject    *session_data);
++
++G_END_DECLS
+diff --git a/src/cm-backup-crypto.c b/src/cm-backup-crypto.c
+new file mode 100644
+index 0000000..c8bea30
+--- /dev/null
++++ b/src/cm-backup-crypto.c
+@@ -0,0 +1,480 @@
++/* cm-backup-crypto.c
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#define G_LOG_DOMAIN "cm-backup-crypto"
++
++#include "cm-config.h"
++
++#define GCRYPT_NO_DEPRECATED
++#include <gcrypt.h>
++#include <olm/olm.h>
++#include <olm/pk.h>
++#include <string.h>
++
++#include "cm-enc-private.h"
++#include "cm-utils-private.h"
++#include "cm-backup-crypto-private.h"
++
++/*
++ * The cryptography of key backups and of the secret storage, see
++ *   https://spec.matrix.org/v1.15/client-server-api/#server-side-key-backups
++ *   https://spec.matrix.org/v1.15/client-server-api/#secrets
++ *
++ * Nothing here talks to a server or keeps anything.
++ */
++
++#define RECOVERY_KEY_SIZE (2 + CM_BACKUP_KEY_SIZE + 1)
++#define HASH_SIZE         32
++#define IV_SIZE           16
++/* More would only keep the CPU busy. The clients use 500000. */
++#define MAX_ITERATIONS    10000000
++
++static const char base58_digits[] = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
++
++/* Compare without telling by the time how much is the same */
++static gboolean
++bytes_equal (const guint8 *a,
++             const guint8 *b,
++             gsize         length)
++{
++  guint8 difference = 0;
++
++  for (gsize i = 0; i < length; i++)
++    difference |= a[i] ^ b[i];
++
++  return difference == 0;
++}
++
++/* With or without padding */
++static guint8 *
++base64_decode (const char *str,
++               gsize      *length)
++{
++  g_autoptr(GString) padded = NULL;
++
++  *length = 0;
++  if (!str || !*str)
++    return NULL;
++
++  padded = g_string_new (str);
++  while (padded->len && padded->str[padded->len - 1] == '=')
++    g_string_truncate (padded, padded->len - 1);
++  while (padded->len % 4)
++    g_string_append_c (padded, '=');
++
++  return g_base64_decode (padded->str, length);
++}
++
++static void
++hmac_sha256 (const guint8 *key,
++             gsize         key_length,
++             const guint8 *data,
++             gsize         length,
++             guint8       *out)
++{
++  g_autoptr(GHmac) hmac = NULL;
++  gsize out_length = HASH_SIZE;
++
++  hmac = g_hmac_new (G_CHECKSUM_SHA256, key, key_length);
++  g_hmac_update (hmac, data, length);
++  g_hmac_get_digest (hmac, out, &out_length);
++}
++
++/* HKDF-SHA-256 with a salt of zeros, as the secret storage uses it */
++static void
++derive_keys (const guint8 *storage_key,
++             const char   *name,
++             guint8       *aes_key,
++             guint8       *mac_key)
++{
++  guint8 salt[HASH_SIZE] = { 0 }, prk[HASH_SIZE];
++  g_autoptr(GByteArray) data = g_byte_array_new ();
++  guint8 counter = 1;
++
++  hmac_sha256 (salt, sizeof salt, storage_key, CM_BACKUP_KEY_SIZE, prk);
++
++  g_byte_array_append (data, (const guint8 *)name, strlen (name));
++  g_byte_array_append (data, &counter, 1);
++  hmac_sha256 (prk, sizeof prk, data->data, data->len, aes_key);
++
++  counter = 2;
++  g_byte_array_set_size (data, 0);
++  g_byte_array_append (data, aes_key, HASH_SIZE);
++  g_byte_array_append (data, (const guint8 *)name, strlen (name));
++  g_byte_array_append (data, &counter, 1);
++  hmac_sha256 (prk, sizeof prk, data->data, data->len, mac_key);
++
++  cm_utils_clear ((char *)data->data, data->len);
++  cm_utils_clear ((char *)prk, sizeof prk);
++}
++
++/* Encrypting and decrypting is the same */
++static gboolean
++aes_ctr (const guint8 *key,
++         const guint8 *iv,
++         const guint8 *in,
++         guint8       *out,
++         gsize         length)
++{
++  gcry_cipher_hd_t cipher;
++  gcry_error_t error;
++
++  error = gcry_cipher_open (&cipher, GCRY_CIPHER_AES256, GCRY_CIPHER_MODE_CTR, 0);
++  if (error)
++    return FALSE;
++
++  error = gcry_cipher_setkey (cipher, key, CM_BACKUP_KEY_SIZE);
++  if (!error)
++    error = gcry_cipher_setctr (cipher, iv, IV_SIZE);
++  if (!error)
++    error = gcry_cipher_encrypt (cipher, out, length, in, length);
++  gcry_cipher_close (cipher);
++
++  return !error;
++}
++
++/**
++ * cm_backup_decode_recovery_key:
++ * @recovery_key: What the user entered
++ *
++ * Returns: (nullable): The key, or %NULL if @recovery_key isn't one,
++ *   e.g. because of a typo
++ */
++guint8 *
++cm_backup_decode_recovery_key (const char *recovery_key)
++{
++  guint8 bytes[RECOVERY_KEY_SIZE] = { 0 };
++  guint8 *key, parity = 0;
++  guint n_digits = 0;
++
++  g_return_val_if_fail (recovery_key, NULL);
++
++  for (const char *c = recovery_key; *c; c++)
++    {
++      const char *digit;
++      guint carry;
++
++      if (g_ascii_isspace (*c))
++        continue;
++
++      digit = strchr (base58_digits, *c);
++      if (!digit)
++        goto fail;
++
++      carry = digit - base58_digits;
++      for (int i = RECOVERY_KEY_SIZE - 1; i >= 0; i--)
++        {
++          carry += bytes[i] * 58u;
++          bytes[i] = carry & 0xff;
++          carry >>= 8;
++        }
++
++      /* Too long */
++      if (carry)
++        goto fail;
++      n_digits++;
++    }
++
++  for (guint i = 0; i < RECOVERY_KEY_SIZE; i++)
++    parity ^= bytes[i];
++
++  if (!n_digits || parity || bytes[0] != 0x8b || bytes[1] != 0x01)
++    goto fail;
++
++  key = gcry_malloc_secure (CM_BACKUP_KEY_SIZE);
++  memcpy (key, bytes + 2, CM_BACKUP_KEY_SIZE);
++  cm_utils_clear ((char *)bytes, sizeof bytes);
++
++  return key;
++
++ fail:
++  cm_utils_clear ((char *)bytes, sizeof bytes);
++
++  return NULL;
++}
++
++/**
++ * cm_backup_key_from_passphrase:
++ *
++ * Takes a while on purpose, don't call it in the main thread.
++ *
++ * Returns: (nullable): The key
++ */
++guint8 *
++cm_backup_key_from_passphrase (const char *passphrase,
++                               const char *salt,
++                               gint64      iterations)
++{
++  guint8 *key;
++
++  if (!passphrase || !*passphrase || !salt || !*salt ||
++      iterations <= 0 || iterations > MAX_ITERATIONS)
++    return NULL;
++
++  key = gcry_malloc_secure (CM_BACKUP_KEY_SIZE);
++  if (gcry_kdf_derive (passphrase, strlen (passphrase),
++                       GCRY_KDF_PBKDF2, GCRY_MD_SHA512,
++                       salt, strlen (salt), iterations,
++                       CM_BACKUP_KEY_SIZE, key))
++    g_clear_pointer (&key, gcry_free);
++
++  return key;
++}
++
++/**
++ * cm_backup_get_public_key:
++ *
++ * Returns: (nullable): The key others need to encrypt something for @key
++ */
++char *
++cm_backup_get_public_key (const guint8 *key)
++{
++  g_autofree OlmPkDecryption *decryption = NULL;
++  g_autofree char *public_key = NULL;
++  size_t length, result;
++
++  g_return_val_if_fail (key, NULL);
++  g_return_val_if_fail (olm_pk_private_key_length () == CM_BACKUP_KEY_SIZE, NULL);
++
++  decryption = g_malloc (olm_pk_decryption_size ());
++  olm_pk_decryption (decryption);
++
++  length = olm_pk_key_length ();
++  public_key = g_malloc (length + 1);
++  public_key[length] = '\0';
++  result = olm_pk_key_from_private (decryption, public_key, length, key, CM_BACKUP_KEY_SIZE);
++  olm_clear_pk_decryption (decryption);
++
++  if (result == olm_error ())
++    return NULL;
++
++  return g_steal_pointer (&public_key);
++}
++
++/* Free with cm_utils_free_buffer() */
++char *
++cm_backup_key_to_string (const guint8 *key)
++{
++  g_return_val_if_fail (key, NULL);
++
++  return g_base64_encode (key, CM_BACKUP_KEY_SIZE);
++}
++
++guint8 *
++cm_backup_key_from_string (const char *str)
++{
++  guint8 *bytes, *key = NULL;
++  gsize length;
++
++  bytes = base64_decode (str, &length);
++
++  if (bytes && length == CM_BACKUP_KEY_SIZE)
++    {
++      key = gcry_malloc_secure (CM_BACKUP_KEY_SIZE);
++      memcpy (key, bytes, length);
++    }
++
++  if (bytes)
++    cm_utils_clear ((char *)bytes, length);
++  g_free (bytes);
++
++  return key;
++}
++
++/**
++ * cm_backup_check_storage_key:
++ * @storage_key: The key of the secret storage
++ * @description: The `m.secret_storage.key` of that key
++ *
++ * Returns: %TRUE if @storage_key is the one @description is about
++ */
++gboolean
++cm_backup_check_storage_key (const guint8 *storage_key,
++                             JsonObject   *description)
++{
++  guint8 aes_key[HASH_SIZE], mac_key[HASH_SIZE], mac[HASH_SIZE];
++  guint8 zeros[32] = { 0 }, encrypted[32];
++  g_autofree guint8 *iv = NULL, *expected = NULL;
++  gsize iv_length, mac_length;
++  gboolean success = FALSE;
++
++  g_return_val_if_fail (storage_key, FALSE);
++
++  if (g_strcmp0 (cm_utils_json_object_get_string (description, "algorithm"),
++                 "m.secret_storage.v1.aes-hmac-sha2") != 0)
++    return FALSE;
++
++  iv = base64_decode (cm_utils_json_object_get_string (description, "iv"), &iv_length);
++  expected = base64_decode (cm_utils_json_object_get_string (description, "mac"), &mac_length);
++  if (!iv || iv_length != IV_SIZE || !expected || mac_length != HASH_SIZE)
++    return FALSE;
++
++  derive_keys (storage_key, "", aes_key, mac_key);
++  if (aes_ctr (aes_key, iv, zeros, encrypted, sizeof zeros))
++    {
++      hmac_sha256 (mac_key, sizeof mac_key, encrypted, sizeof encrypted, mac);
++      success = bytes_equal (mac, expected, HASH_SIZE);
++    }
++
++  cm_utils_clear ((char *)aes_key, sizeof aes_key);
++  cm_utils_clear ((char *)mac_key, sizeof mac_key);
++
++  return success;
++}
++
++/**
++ * cm_backup_decrypt_secret:
++ * @storage_key: The key of the secret storage
++ * @name: The name of the secret
++ * @secret: The secret encrypted with @storage_key
++ *
++ * Returns: (nullable): The secret, free with cm_utils_free_buffer()
++ */
++char *
++cm_backup_decrypt_secret (const guint8 *storage_key,
++                          const char   *name,
++                          JsonObject   *secret)
++{
++  guint8 aes_key[HASH_SIZE], mac_key[HASH_SIZE], mac[HASH_SIZE];
++  g_autofree guint8 *iv = NULL, *expected = NULL, *ciphertext = NULL;
++  gsize iv_length, mac_length, length;
++  char *plaintext = NULL;
++
++  g_return_val_if_fail (storage_key, NULL);
++  g_return_val_if_fail (name && *name, NULL);
++
++  iv = base64_decode (cm_utils_json_object_get_string (secret, "iv"), &iv_length);
++  expected = base64_decode (cm_utils_json_object_get_string (secret, "mac"), &mac_length);
++  ciphertext = base64_decode (cm_utils_json_object_get_string (secret, "ciphertext"), &length);
++  if (!iv || iv_length != IV_SIZE || !expected || mac_length != HASH_SIZE || !ciphertext || !length)
++    return NULL;
++
++  derive_keys (storage_key, name, aes_key, mac_key);
++  hmac_sha256 (mac_key, sizeof mac_key, ciphertext, length, mac);
++
++  if (bytes_equal (mac, expected, HASH_SIZE))
++    {
++      plaintext = g_malloc0 (length + 1);
++      if (!aes_ctr (aes_key, iv, ciphertext, (guint8 *)plaintext, length))
++        g_clear_pointer (&plaintext, g_free);
++    }
++
++  cm_utils_clear ((char *)aes_key, sizeof aes_key);
++  cm_utils_clear ((char *)mac_key, sizeof mac_key);
++
++  return plaintext;
++}
++
++/**
++ * cm_backup_encrypt:
++ * @public_key: The public key of the backup
++ * @plaintext: What to encrypt
++ *
++ * Returns: (nullable): The `session_data` for the backup
++ */
++JsonObject *
++cm_backup_encrypt (const char *public_key,
++                   const char *plaintext)
++{
++  g_autofree OlmPkEncryption *encryption = NULL;
++  g_autofree char *ciphertext = NULL, *mac = NULL, *ephemeral = NULL;
++  size_t length, mac_length, key_length, random_length, result;
++  JsonObject *object = NULL;
++  cm_gcry_t random;
++
++  g_return_val_if_fail (public_key && *public_key, NULL);
++  g_return_val_if_fail (plaintext && *plaintext, NULL);
++
++  encryption = g_malloc (olm_pk_encryption_size ());
++  olm_pk_encryption (encryption);
++
++  if (olm_pk_encryption_set_recipient_key (encryption, public_key, strlen (public_key)) != olm_error ())
++    {
++      length = olm_pk_ciphertext_length (encryption, strlen (plaintext));
++      mac_length = olm_pk_mac_length (encryption);
++      key_length = olm_pk_key_length ();
++      random_length = olm_pk_encrypt_random_length (encryption);
++
++      ciphertext = g_malloc0 (length + 1);
++      mac = g_malloc0 (mac_length + 1);
++      ephemeral = g_malloc0 (key_length + 1);
++      random = gcry_random_bytes_secure (random_length, GCRY_STRONG_RANDOM);
++
++      result = olm_pk_encrypt (encryption, plaintext, strlen (plaintext),
++                               ciphertext, length, mac, mac_length,
++                               ephemeral, key_length, random, random_length);
++      gcry_free (random);
++
++      if (result != olm_error ())
++        {
++          object = json_object_new ();
++          json_object_set_string_member (object, "ciphertext", ciphertext);
++          json_object_set_string_member (object, "mac", mac);
++          json_object_set_string_member (object, "ephemeral", ephemeral);
++        }
++    }
++
++  olm_clear_pk_encryption (encryption);
++
++  return object;
++}
++
++/**
++ * cm_backup_decrypt:
++ * @key: The private key of the backup
++ * @session_data: The `session_data` of a session
++ *
++ * Returns: (nullable): What was encrypted, free with cm_utils_free_buffer()
++ */
++char *
++cm_backup_decrypt (const guint8 *key,
++                   JsonObject   *session_data)
++{
++  g_autofree OlmPkDecryption *decryption = NULL;
++  g_autofree char *public_key = NULL, *copy = NULL;
++  const char *ciphertext, *mac, *ephemeral;
++  char *plaintext = NULL;
++  size_t length;
++
++  g_return_val_if_fail (key, NULL);
++
++  ciphertext = cm_utils_json_object_get_string (session_data, "ciphertext");
++  mac = cm_utils_json_object_get_string (session_data, "mac");
++  ephemeral = cm_utils_json_object_get_string (session_data, "ephemeral");
++  if (!ciphertext || !mac || !ephemeral)
++    return NULL;
++
++  decryption = g_malloc (olm_pk_decryption_size ());
++  olm_pk_decryption (decryption);
++
++  length = olm_pk_key_length ();
++  public_key = g_malloc (length);
++  if (olm_pk_key_from_private (decryption, public_key, length, key, CM_BACKUP_KEY_SIZE) != olm_error ())
++    {
++      size_t size;
++
++      /* This gets overwritten */
++      copy = g_strdup (ciphertext);
++      size = olm_pk_max_plaintext_length (decryption, strlen (copy));
++      if (size != olm_error ())
++        {
++          plaintext = g_malloc (size + 1);
++          length = olm_pk_decrypt (decryption, ephemeral, strlen (ephemeral),
++                                   mac, strlen (mac), copy, strlen (copy),
++                                   plaintext, size);
++          if (length == olm_error ())
++            {
++              g_debug ("Error decrypting a session: %s", olm_pk_decryption_last_error (decryption));
++              g_clear_pointer (&plaintext, g_free);
++            }
++          else
++            plaintext[length] = '\0';
++        }
++    }
++
++  olm_clear_pk_decryption (decryption);
++
++  return plaintext;
++}
+diff --git a/src/cm-backup-private.h b/src/cm-backup-private.h
+new file mode 100644
+index 0000000..c1de6f0
+--- /dev/null
++++ b/src/cm-backup-private.h
+@@ -0,0 +1,41 @@
++/* cm-backup-private.h
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#pragma once
++
++#include <gio/gio.h>
++
++#include "cm-enums.h"
++#include "cm-types.h"
++
++G_BEGIN_DECLS
++
++#define CM_TYPE_BACKUP (cm_backup_get_type ())
++
++G_DECLARE_FINAL_TYPE (CmBackup, cm_backup, CM, BACKUP, GObject)
++
++CmBackup         *cm_backup_new            (CmClient            *client);
++CmKeyBackupState  cm_backup_get_state      (CmBackup            *self);
++void              cm_backup_load           (CmBackup            *self,
++                                            const char          *key,
++                                            const char          *version);
++char             *cm_backup_get_key        (CmBackup            *self);
++const char       *cm_backup_get_version    (CmBackup            *self);
++void              cm_backup_enable_async   (CmBackup            *self,
++                                            const char          *recovery_key,
++                                            GCancellable        *cancellable,
++                                            GAsyncReadyCallback  callback,
++                                            gpointer             user_data);
++gboolean          cm_backup_enable_finish  (CmBackup            *self,
++                                            GAsyncResult        *result,
++                                            GError             **error);
++void              cm_backup_disable        (CmBackup            *self);
++void              cm_backup_room_key_added (CmBackup            *self);
++void              cm_backup_request_key    (CmBackup            *self,
++                                            const char          *room_id,
++                                            const char          *session_id);
++void              cm_backup_run            (CmBackup            *self);
++
++G_END_DECLS
+diff --git a/src/cm-backup.c b/src/cm-backup.c
+new file mode 100644
+index 0000000..b91972d
+--- /dev/null
++++ b/src/cm-backup.c
+@@ -0,0 +1,968 @@
++/* cm-backup.c
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#define G_LOG_DOMAIN "cm-backup"
++
++#include "cm-config.h"
++
++#include <libsoup/soup.h>
++
++#include "cm-backup-crypto-private.h"
++#include "cm-backup-private.h"
++#include "cm-client-private.h"
++#include "cm-common.h"
++#include "cm-db-private.h"
++#include "cm-enc-private.h"
++#include "cm-net-private.h"
++#include "cm-utils-private.h"
++
++/**
++ * CmBackup:
++ *
++ * The backup of room keys on the server, see
++ * https://spec.matrix.org/v1.15/client-server-api/#server-side-key-backups
++ *
++ * The private key comes from the user, directly or as the key of the secret
++ * storage. The public key that keys are encrypted with is always made from
++ * the private one. It's never taken from the server, which could otherwise
++ * give us its own to read everything.
++ *
++ * There is one request at a time, and new ones are only made when the
++ * client has synced or something is asked for.
++ */
++
++#define ALGORITHM_BACKUP "m.megolm_backup.v1.curve25519-aes-sha2"
++#define SECRET_NAME      "m.megolm_backup.v1"
++
++/* How many keys to upload at once */
++#define UPLOAD_COUNT     50
++/* How long to wait after an error */
++#define ERROR_TIMEOUT    (60 * G_TIME_SPAN_SECOND)
++/* When to ask again for a key the backup doesn't have. The other devices of
++ * the user may upload it late. */
++#define MISSING_TIMEOUT  (10 * G_TIME_SPAN_MINUTE)
++
++struct _CmBackup
++{
++  GObject           parent_instance;
++
++  CmClient         *client;  /* unowned */
++  GCancellable     *cancellable;
++
++  CmKeyBackupState  state;
++  guint8           *key;
++  char             *public_key;
++  char             *version;
++
++  /* If the server still has that version, unknown after the start */
++  gboolean          is_checked;
++  gboolean          is_busy;
++  /* If there may be keys the backup doesn't have */
++  gboolean          has_new_keys;
++  gint64            retry_time;
++
++  /* What to ask the server for, see get_request_id() */
++  GQueue            requests;
++  /* When to ask again, 0 if it's in @requests */
++  GHashTable       *requested;
++};
++
++G_DEFINE_TYPE (CmBackup, cm_backup, G_TYPE_OBJECT)
++
++typedef struct {
++  char       *recovery_key;
++  JsonObject *version;
++  JsonObject *description;
++  char       *key_id;
++  guint8     *storage_key;
++} EnableData;
++
++static void
++enable_data_free (EnableData *data)
++{
++  cm_utils_free_buffer (data->recovery_key);
++  g_clear_pointer (&data->version, json_object_unref);
++  g_clear_pointer (&data->description, json_object_unref);
++  g_free (data->key_id);
++  gcry_free (data->storage_key);
++  g_free (data);
++}
++
++/* Neither IDs of rooms nor those of sessions have line breaks, whatever the
++ * server says: they'd be rejected with the key. */
++static char *
++get_request_id (const char *room_id,
++                const char *session_id)
++{
++  return g_strconcat (room_id, "\n", session_id, NULL);
++}
++
++static void
++backup_set_state (CmBackup         *self,
++                  CmKeyBackupState  state)
++{
++  if (self->state == state)
++    return;
++
++  self->state = state;
++  if (self->client)
++    g_signal_emit_by_name (self->client, "key-backup-changed");
++}
++
++static void
++backup_clear (CmBackup *self)
++{
++  /* Let nothing that's still on the way touch a new backup */
++  g_cancellable_cancel (self->cancellable);
++  g_clear_object (&self->cancellable);
++  self->cancellable = g_cancellable_new ();
++
++  g_clear_pointer (&self->key, gcry_free);
++  g_clear_pointer (&self->public_key, g_free);
++  g_clear_pointer (&self->version, g_free);
++  g_queue_clear_full (&self->requests, g_free);
++  g_hash_table_remove_all (self->requested);
++  self->is_checked = FALSE;
++  self->is_busy = FALSE;
++  self->has_new_keys = FALSE;
++  self->retry_time = 0;
++}
++
++/* Returns: FALSE if the answer is for a backup that isn't used anymore */
++static gboolean
++backup_request_done (CmBackup *self,
++                     GError   *error)
++{
++  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || !self->client)
++    return FALSE;
++
++  self->is_busy = FALSE;
++  if (error)
++    self->retry_time = g_get_monotonic_time () + ERROR_TIMEOUT;
++
++  return TRUE;
++}
++
++static void
++backup_send (CmBackup            *self,
++             JsonObject          *object,
++             const char          *path,
++             const char          *method,
++             gboolean             with_version,
++             GAsyncReadyCallback  callback)
++{
++  g_autoptr(GHashTable) query = NULL;
++
++  if (with_version)
++    {
++      query = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
++      g_hash_table_insert (query, g_strdup ("version"), g_strdup (self->version));
++    }
++
++  self->is_busy = TRUE;
++  cm_net_send_json_async (cm_client_get_net (self->client), -1, object, path, method, query,
++                          self->cancellable, callback, g_object_ref (self));
++}
++
++/* Whether the backup on the server can be read with @public_key */
++static gboolean
++version_matches (JsonObject *version,
++                 const char *public_key)
++{
++  JsonObject *data;
++
++  if (!public_key || !*public_key ||
++      g_strcmp0 (cm_utils_json_object_get_string (version, "algorithm"), ALGORITHM_BACKUP) != 0 ||
++      !cm_utils_json_object_get_string (version, "version"))
++    return FALSE;
++
++  data = cm_utils_json_object_get_object (version, "auth_data");
++
++  return g_strcmp0 (cm_utils_json_object_get_string (data, "public_key"), public_key) == 0;
++}
++
++static void
++backup_check_cb (GObject      *object,
++                 GAsyncResult *result,
++                 gpointer      user_data)
++{
++  g_autoptr(CmBackup) self = user_data;
++  g_autoptr(JsonObject) root = NULL;
++  g_autoptr(GError) error = NULL;
++  const char *version;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++
++  if (!backup_request_done (self, error))
++    return;
++
++  if (error && !g_error_matches (error, CM_ERROR, CM_ERROR_NOT_FOUND))
++    {
++      g_debug ("(%p) Error checking the backup: %s", self, error->message);
++      return;
++    }
++
++  if (error || !version_matches (root, self->public_key))
++    {
++      g_message ("(%p) The key backup was %s", self, error ? "deleted" : "replaced");
++      backup_set_state (self, CM_KEY_BACKUP_REPLACED);
++      return;
++    }
++
++  version = cm_utils_json_object_get_string (root, "version");
++  if (g_strcmp0 (version, self->version) != 0)
++    {
++      g_free (self->version);
++      self->version = g_strdup (version);
++      self->has_new_keys = TRUE;
++      cm_client_backup_changed (self->client);
++    }
++
++  self->is_checked = TRUE;
++  cm_backup_run (self);
++}
++
++static void
++backup_download_cb (GObject      *object,
++                    GAsyncResult *result,
++                    gpointer      user_data)
++{
++  g_autoptr(CmBackup) self = user_data;
++  g_autoptr(JsonObject) root = NULL;
++  g_autoptr(JsonObject) session = NULL;
++  g_autoptr(GError) error = NULL;
++  g_autofree char *request = NULL;
++  g_auto(GStrv) ids = NULL;
++  char *plaintext = NULL;
++  gint64 *time;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++
++  /* Keep the request in the queue to try it again */
++  if (error && !g_error_matches (error, CM_ERROR, CM_ERROR_NOT_FOUND))
++    {
++      if (backup_request_done (self, error))
++        g_debug ("(%p) Error getting a key: %s", self, error->message);
++      return;
++    }
++
++  if (!backup_request_done (self, NULL))
++    return;
++
++  request = g_queue_pop_head (&self->requests);
++  g_return_if_fail (request);
++
++  time = g_new (gint64, 1);
++  *time = g_get_monotonic_time () + MISSING_TIMEOUT;
++  g_hash_table_insert (self->requested, g_strdup (request), time);
++
++  if (root)
++    plaintext = cm_backup_decrypt (self->key, cm_utils_json_object_get_object (root, "session_data"));
++
++  if (plaintext)
++    {
++      session = cm_utils_string_to_json_object (plaintext);
++      cm_utils_free_buffer (plaintext);
++    }
++
++  g_debug ("(%p) Got a key from the backup: %s", self, CM_LOG_SUCCESS (!!session));
++
++  ids = g_strsplit (request, "\n", 2);
++  if (session && cm_client_get_enc (self->client))
++    cm_enc_import_room_key (cm_client_get_enc (self->client), ids[0], ids[1], self->version, session);
++
++  cm_backup_run (self);
++}
++
++typedef struct {
++  CmBackup  *backup;
++  GPtrArray *sessions;
++} UploadData;
++
++static void
++backup_upload_cb (GObject      *object,
++                  GAsyncResult *result,
++                  gpointer      user_data)
++{
++  g_autofree UploadData *data = user_data;
++  g_autoptr(CmBackup) self = data->backup;
++  g_autoptr(GPtrArray) sessions = data->sessions;
++  g_autoptr(JsonObject) root = NULL;
++  g_autoptr(GError) error = NULL;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++
++  if (!backup_request_done (self, error))
++    return;
++
++  if (error)
++    {
++      g_debug ("(%p) Error uploading keys: %s", self, error->message);
++      /* There may be a new version */
++      self->is_checked = FALSE;
++      return;
++    }
++
++  g_debug ("(%p) Uploaded %u keys", self, sessions->len);
++  self->is_busy = TRUE;
++  cm_db_mark_sessions_backed_up (cm_client_get_db (self->client), sessions, self->version);
++  self->is_busy = FALSE;
++  cm_backup_run (self);
++}
++
++static void
++backup_get_sessions_cb (GObject      *object,
++                        GAsyncResult *result,
++                        gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  CmBackup *self = g_task_get_source_object (task);
++  g_autoptr(GPtrArray) sessions = NULL;
++  g_autoptr(GHashTable) query = NULL;
++  g_autoptr(GError) error = NULL;
++  JsonObject *root, *rooms;
++  UploadData *data;
++
++  sessions = cm_db_get_sessions_to_back_up_finish (CM_DB (object), result, &error);
++
++  /* The database doesn't know about the cancellable */
++  if (g_cancellable_is_cancelled (g_task_get_cancellable (task)) || !self->client)
++    return;
++
++  if (error)
++    {
++      g_warning ("(%p) Error getting keys for the backup: %s", self, error->message);
++      backup_request_done (self, error);
++      return;
++    }
++
++  if (!sessions->len)
++    {
++      backup_request_done (self, NULL);
++      cm_backup_run (self);
++      return;
++    }
++
++  root = json_object_new ();
++  rooms = json_object_new ();
++  json_object_set_object_member (root, "rooms", rooms);
++
++  for (guint i = 0; i < sessions->len; i++)
++    {
++      CmDbBackupSession *session = sessions->pdata[i];
++      g_autoptr(JsonObject) object_data = NULL;
++      JsonObject *room, *child, *encrypted;
++      const char *ed_key = session->ed25519_key;
++      CmEnc *enc = cm_client_get_enc (self->client);
++      char *plaintext;
++
++      if (enc && g_strcmp0 (session->sender_key, cm_enc_get_curve25519_key (enc)) == 0)
++        ed_key = cm_enc_get_ed25519_key (enc);
++
++      object_data = json_object_new ();
++      json_object_set_string_member (object_data, "algorithm", ALGORITHM_MEGOLM);
++      json_object_set_array_member (object_data, "forwarding_curve25519_key_chain", json_array_new ());
++      json_object_set_string_member (object_data, "sender_key", session->sender_key);
++      child = json_object_new ();
++      if (ed_key)
++        json_object_set_string_member (child, "ed25519", ed_key);
++      json_object_set_object_member (object_data, "sender_claimed_keys", child);
++      json_object_set_string_member (object_data, "session_key", session->session_key);
++
++      plaintext = cm_utils_json_object_to_string (object_data, FALSE);
++      encrypted = cm_backup_encrypt (self->public_key, plaintext);
++      cm_utils_free_buffer (plaintext);
++      if (!encrypted)
++        {
++          g_warning ("(%p) Error encrypting a key for the backup", self);
++          continue;
++        }
++
++      room = cm_utils_json_object_get_object (rooms, session->room_id);
++      if (!room)
++        {
++          room = json_object_new ();
++          json_object_set_object_member (rooms, session->room_id, room);
++          json_object_set_object_member (room, "sessions", json_object_new ());
++        }
++      room = cm_utils_json_object_get_object (room, "sessions");
++
++      child = json_object_new ();
++      json_object_set_int_member (child, "first_message_index", session->first_index);
++      json_object_set_int_member (child, "forwarded_count", 0);
++      json_object_set_boolean_member (child, "is_verified", FALSE);
++      json_object_set_object_member (child, "session_data", encrypted);
++      json_object_set_object_member (room, session->session_id, child);
++    }
++
++  query = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
++  g_hash_table_insert (query, g_strdup ("version"), g_strdup (self->version));
++
++  /* There may be more */
++  self->has_new_keys = TRUE;
++
++  data = g_new0 (UploadData, 1);
++  data->backup = g_object_ref (self);
++  data->sessions = g_steal_pointer (&sessions);
++  cm_net_send_json_async (cm_client_get_net (self->client), -1, root,
++                          "/_matrix/client/v3/room_keys/keys", SOUP_METHOD_PUT, query,
++                          self->cancellable, backup_upload_cb, data);
++}
++
++/**
++ * cm_backup_run:
++ * @self: A #CmBackup
++ *
++ * Do the next thing there is to do, if any
++ */
++void
++cm_backup_run (CmBackup *self)
++{
++  const char *pickle_key;
++  GTask *task;
++
++  g_return_if_fail (CM_IS_BACKUP (self));
++
++  if (self->state != CM_KEY_BACKUP_ON || self->is_busy || !self->client ||
++      !cm_client_get_logged_in (self->client) ||
++      !cm_client_get_enc (self->client) ||
++      g_get_monotonic_time () < self->retry_time)
++    return;
++
++  if (!self->is_checked)
++    {
++      backup_send (self, NULL, "/_matrix/client/v3/room_keys/version", SOUP_METHOD_GET,
++                   FALSE, backup_check_cb);
++      return;
++    }
++
++  if (!g_queue_is_empty (&self->requests))
++    {
++      g_auto(GStrv) ids = NULL;
++      g_autofree char *room = NULL, *session = NULL, *path = NULL;
++
++      ids = g_strsplit (g_queue_peek_head (&self->requests), "\n", 2);
++      room = g_uri_escape_string (ids[0], NULL, FALSE);
++      session = g_uri_escape_string (ids[1], NULL, FALSE);
++      path = g_strconcat ("/_matrix/client/v3/room_keys/keys/", room, "/", session, NULL);
++      backup_send (self, NULL, path, SOUP_METHOD_GET, TRUE, backup_download_cb);
++      return;
++    }
++
++  if (!self->has_new_keys)
++    return;
++
++  pickle_key = cm_enc_peek_pickle_key (cm_client_get_enc (self->client));
++  if (!pickle_key || !cm_client_get_device_id (self->client))
++    return;
++
++  self->has_new_keys = FALSE;
++  self->is_busy = TRUE;
++  task = g_task_new (self, self->cancellable, NULL, NULL);
++  cm_db_get_sessions_to_back_up_async (cm_client_get_db (self->client), self->client,
++                                       pickle_key, self->version, UPLOAD_COUNT,
++                                       backup_get_sessions_cb, task);
++}
++
++static void
++cm_backup_finalize (GObject *object)
++{
++  CmBackup *self = (CmBackup *)object;
++
++  backup_clear (self);
++  g_clear_object (&self->cancellable);
++  g_hash_table_unref (self->requested);
++  g_clear_weak_pointer (&self->client);
++
++  G_OBJECT_CLASS (cm_backup_parent_class)->finalize (object);
++}
++
++static void
++cm_backup_class_init (CmBackupClass *klass)
++{
++  GObjectClass *object_class = G_OBJECT_CLASS (klass);
++
++  object_class->finalize = cm_backup_finalize;
++}
++
++static void
++cm_backup_init (CmBackup *self)
++{
++  self->cancellable = g_cancellable_new ();
++  self->requested = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
++  g_queue_init (&self->requests);
++}
++
++CmBackup *
++cm_backup_new (CmClient *client)
++{
++  CmBackup *self;
++
++  g_return_val_if_fail (CM_IS_CLIENT (client), NULL);
++
++  self = g_object_new (CM_TYPE_BACKUP, NULL);
++  g_set_weak_pointer (&self->client, client);
++
++  return self;
++}
++
++CmKeyBackupState
++cm_backup_get_state (CmBackup *self)
++{
++  g_return_val_if_fail (CM_IS_BACKUP (self), CM_KEY_BACKUP_OFF);
++
++  return self->state;
++}
++
++/* Use @key, which is taken */
++static gboolean
++backup_set_key (CmBackup   *self,
++                guint8     *key,
++                const char *version)
++{
++  g_autofree char *public_key = NULL;
++
++  public_key = cm_backup_get_public_key (key);
++  if (!public_key)
++    {
++      gcry_free (key);
++      return FALSE;
++    }
++
++  backup_clear (self);
++  self->key = key;
++  self->public_key = g_steal_pointer (&public_key);
++  self->version = g_strdup (version);
++  self->has_new_keys = TRUE;
++
++  return TRUE;
++}
++
++/**
++ * cm_backup_load:
++ * @key: What cm_backup_get_key() returned before
++ * @version: What cm_backup_get_version() returned before
++ */
++void
++cm_backup_load (CmBackup   *self,
++                const char *key,
++                const char *version)
++{
++  guint8 *decoded;
++
++  g_return_if_fail (CM_IS_BACKUP (self));
++
++  if (!key || !*key || !version || !*version)
++    return;
++
++  decoded = cm_backup_key_from_string (key);
++  if (decoded && backup_set_key (self, decoded, version))
++    backup_set_state (self, CM_KEY_BACKUP_ON);
++}
++
++/**
++ * cm_backup_get_key:
++ *
++ * Returns: (nullable): The private key to be stored in the keyring,
++ *   free with cm_utils_free_buffer()
++ */
++char *
++cm_backup_get_key (CmBackup *self)
++{
++  g_return_val_if_fail (CM_IS_BACKUP (self), NULL);
++
++  return self->key ? cm_backup_key_to_string (self->key) : NULL;
++}
++
++const char *
++cm_backup_get_version (CmBackup *self)
++{
++  g_return_val_if_fail (CM_IS_BACKUP (self), NULL);
++
++  return self->version;
++}
++
++static void
++enable_return_wrong_key (GTask *task)
++{
++  g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
++                           "That's not the recovery key or passphrase of the backup");
++}
++
++/* @key is the private key of the backup and taken */
++static void
++enable_with_key (GTask  *task,
++                 guint8 *key)
++{
++  CmBackup *self = g_task_get_source_object (task);
++  EnableData *data = g_task_get_task_data (task);
++
++  if (g_task_return_error_if_cancelled (task))
++    {
++      gcry_free (key);
++      return;
++    }
++
++  if (!backup_set_key (self, key, cm_utils_json_object_get_string (data->version, "version")))
++    {
++      enable_return_wrong_key (task);
++      return;
++    }
++
++  self->is_checked = TRUE;
++  backup_set_state (self, CM_KEY_BACKUP_ON);
++  if (self->client)
++    {
++      cm_client_backup_changed (self->client);
++      cm_client_retry_decrypt (self->client);
++    }
++  cm_backup_run (self);
++
++  g_task_return_boolean (task, TRUE);
++}
++
++static gboolean
++key_matches_version (guint8     *key,
++                     JsonObject *version)
++{
++  g_autofree char *public_key = cm_backup_get_public_key (key);
++
++  return version_matches (version, public_key);
++}
++
++static void
++enable_get_secret_cb (GObject      *object,
++                      GAsyncResult *result,
++                      gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  EnableData *data = g_task_get_task_data (task);
++  g_autoptr(JsonObject) root = NULL;
++  GError *error = NULL;
++  guint8 *key = NULL;
++  char *secret;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++  if (error)
++    {
++      /* The key is right, but it's not for the backup */
++      if (g_error_matches (error, CM_ERROR, CM_ERROR_NOT_FOUND))
++        {
++          g_error_free (error);
++          enable_return_wrong_key (task);
++        }
++      else
++        g_task_return_error (task, error);
++      return;
++    }
++
++  secret = cm_backup_decrypt_secret (data->storage_key, SECRET_NAME,
++                                     cm_utils_json_object_get_object (cm_utils_json_object_get_object (root, "encrypted"),
++                                                                      data->key_id));
++  if (secret)
++    key = cm_backup_key_from_string (secret);
++  cm_utils_free_buffer (secret);
++
++  if (!key || !key_matches_version (key, data->version))
++    {
++      gcry_free (key);
++      enable_return_wrong_key (task);
++      return;
++    }
++
++  enable_with_key (task, key);
++}
++
++static void
++enable_get_account_data (GTask               *task,
++                         const char          *type,
++                         GAsyncReadyCallback  callback)
++{
++  CmBackup *self = g_task_get_source_object (task);
++  g_autofree char *user = NULL, *escaped = NULL, *path = NULL;
++
++  if (!self->client || !cm_client_get_user_id (self->client))
++    {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "Not logged in");
++      return;
++    }
++
++  user = g_uri_escape_string (cm_client_get_user_id (self->client), NULL, FALSE);
++  escaped = g_uri_escape_string (type, NULL, FALSE);
++  path = g_strconcat ("/_matrix/client/v3/user/", user, "/account_data/", escaped, NULL);
++  cm_net_send_json_async (cm_client_get_net (self->client), 1, NULL, path, SOUP_METHOD_GET, NULL,
++                          g_task_get_cancellable (task), callback, g_object_ref (task));
++}
++
++static void
++enable_passphrase_thread (GTask        *thread_task,
++                          gpointer      source,
++                          gpointer      task_data,
++                          GCancellable *cancellable)
++{
++  EnableData *data = g_task_get_task_data (task_data);
++  JsonObject *passphrase;
++
++  passphrase = cm_utils_json_object_get_object (data->description, "passphrase");
++  g_task_return_pointer (thread_task,
++                         cm_backup_key_from_passphrase (data->recovery_key,
++                                                        cm_utils_json_object_get_string (passphrase, "salt"),
++                                                        cm_utils_json_object_get_int (passphrase, "iterations")),
++                         gcry_free);
++}
++
++static void
++enable_with_storage_key (GTask *task)
++{
++  EnableData *data = g_task_get_task_data (task);
++
++  /* The check is optional. Without it we'll see when decrypting the secret. */
++  if (!data->storage_key ||
++      (cm_utils_json_object_has_member (data->description, "mac") &&
++       !cm_backup_check_storage_key (data->storage_key, data->description)))
++    {
++      enable_return_wrong_key (task);
++      return;
++    }
++
++  enable_get_account_data (task, SECRET_NAME, enable_get_secret_cb);
++}
++
++static void
++enable_passphrase_cb (GObject      *object,
++                      GAsyncResult *result,
++                      gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  EnableData *data = g_task_get_task_data (task);
++
++  data->storage_key = g_task_propagate_pointer (G_TASK (result), NULL);
++  enable_with_storage_key (task);
++}
++
++static void
++enable_get_description_cb (GObject      *object,
++                           GAsyncResult *result,
++                           gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  EnableData *data = g_task_get_task_data (task);
++  g_autoptr(GTask) thread_task = NULL;
++  JsonObject *passphrase;
++  GError *error = NULL;
++
++  data->description = g_task_propagate_pointer (G_TASK (result), &error);
++  if (error)
++    {
++      g_task_return_error (task, error);
++      return;
++    }
++
++  data->storage_key = cm_backup_decode_recovery_key (data->recovery_key);
++  passphrase = cm_utils_json_object_get_object (data->description, "passphrase");
++
++  if (data->storage_key || !passphrase)
++    {
++      enable_with_storage_key (task);
++      return;
++    }
++
++  /* Only 256 bits are possible for this kind of storage */
++  if (g_strcmp0 (cm_utils_json_object_get_string (passphrase, "algorithm"), "m.pbkdf2") != 0 ||
++      (cm_utils_json_object_has_member (passphrase, "bits") &&
++       cm_utils_json_object_get_int (passphrase, "bits") != CM_BACKUP_KEY_SIZE * 8))
++    {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                               "This kind of passphrase isn't supported");
++      return;
++    }
++
++  /* That's slow on purpose */
++  thread_task = g_task_new (NULL, NULL, enable_passphrase_cb, g_object_ref (task));
++  g_task_set_task_data (thread_task, g_object_ref (task), g_object_unref);
++  g_task_run_in_thread (thread_task, enable_passphrase_thread);
++}
++
++static void
++enable_get_key_id_cb (GObject      *object,
++                      GAsyncResult *result,
++                      gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  EnableData *data = g_task_get_task_data (task);
++  g_autoptr(JsonObject) root = NULL;
++  g_autofree char *type = NULL;
++  GError *error = NULL;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++  data->key_id = g_strdup (cm_utils_json_object_get_string (root, "key"));
++
++  /* There's a backup without secret storage. Its own key is the only one. */
++  if (g_error_matches (error, CM_ERROR, CM_ERROR_NOT_FOUND) || (!error && !data->key_id))
++    {
++      g_clear_error (&error);
++      enable_return_wrong_key (task);
++      return;
++    }
++
++  if (error)
++    {
++      g_task_return_error (task, error);
++      return;
++    }
++
++  type = g_strconcat ("m.secret_storage.key.", data->key_id, NULL);
++  enable_get_account_data (task, type, enable_get_description_cb);
++}
++
++static void
++enable_get_version_cb (GObject      *object,
++                       GAsyncResult *result,
++                       gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  EnableData *data = g_task_get_task_data (task);
++  GError *error = NULL;
++  guint8 *key;
++
++  data->version = g_task_propagate_pointer (G_TASK (result), &error);
++
++  if (g_error_matches (error, CM_ERROR, CM_ERROR_NOT_FOUND))
++    {
++      g_clear_error (&error);
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
++                               "There's no key backup on the server");
++      return;
++    }
++
++  if (error)
++    {
++      g_task_return_error (task, error);
++      return;
++    }
++
++  if (g_strcmp0 (cm_utils_json_object_get_string (data->version, "algorithm"), ALGORITHM_BACKUP) != 0)
++    {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
++                               "This kind of key backup isn't supported");
++      return;
++    }
++
++  /* Older clients give the key of the backup itself to the user */
++  key = cm_backup_decode_recovery_key (data->recovery_key);
++  if (key && key_matches_version (key, data->version))
++    {
++      enable_with_key (task, key);
++      return;
++    }
++  gcry_free (key);
++
++  enable_get_account_data (task, "m.secret_storage.default_key", enable_get_key_id_cb);
++}
++
++/**
++ * cm_backup_enable_async:
++ * @recovery_key: The recovery key or passphrase
++ *
++ * Use the backup that's on the server. If that fails, what was used before
++ * stays.
++ */
++void
++cm_backup_enable_async (CmBackup            *self,
++                        const char          *recovery_key,
++                        GCancellable        *cancellable,
++                        GAsyncReadyCallback  callback,
++                        gpointer             user_data)
++{
++  g_autoptr(GTask) task = NULL;
++  EnableData *data;
++
++  g_return_if_fail (CM_IS_BACKUP (self));
++  g_return_if_fail (recovery_key);
++
++  task = g_task_new (self, cancellable, callback, user_data);
++  g_task_set_source_tag (task, cm_backup_enable_async);
++
++  if (!self->client || !cm_client_get_logged_in (self->client))
++    {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED, "Not connected");
++      return;
++    }
++
++  data = g_new0 (EnableData, 1);
++  data->recovery_key = g_strdup (recovery_key);
++  g_task_set_task_data (task, data, (GDestroyNotify)enable_data_free);
++
++  cm_net_send_json_async (cm_client_get_net (self->client), 1, NULL,
++                          "/_matrix/client/v3/room_keys/version", SOUP_METHOD_GET, NULL,
++                          cancellable, enable_get_version_cb, g_steal_pointer (&task));
++}
++
++gboolean
++cm_backup_enable_finish (CmBackup      *self,
++                         GAsyncResult  *result,
++                         GError       **error)
++{
++  g_return_val_if_fail (CM_IS_BACKUP (self), FALSE);
++  g_return_val_if_fail (g_task_is_valid (result, self), FALSE);
++
++  return g_task_propagate_boolean (G_TASK (result), error);
++}
++
++/**
++ * cm_backup_disable:
++ *
++ * Forget the key. What's on the server stays there.
++ */
++void
++cm_backup_disable (CmBackup *self)
++{
++  g_return_if_fail (CM_IS_BACKUP (self));
++
++  backup_clear (self);
++  backup_set_state (self, CM_KEY_BACKUP_OFF);
++  if (self->client)
++    cm_client_backup_changed (self->client);
++}
++
++/* There's a new key to upload. That's done after the next sync. */
++void
++cm_backup_room_key_added (CmBackup *self)
++{
++  g_return_if_fail (CM_IS_BACKUP (self));
++
++  self->has_new_keys = TRUE;
++}
++
++/**
++ * cm_backup_request_key:
++ *
++ * Get a missing key from the backup. If there is one the "room-key-added"
++ * signal of #CmEnc is emitted.
++ */
++void
++cm_backup_request_key (CmBackup   *self,
++                       const char *room_id,
++                       const char *session_id)
++{
++  g_autofree char *request = NULL;
++  gint64 *time;
++
++  g_return_if_fail (CM_IS_BACKUP (self));
++  g_return_if_fail (room_id && *room_id);
++  g_return_if_fail (session_id && *session_id);
++
++  if (self->state != CM_KEY_BACKUP_ON)
++    return;
++
++  request = get_request_id (room_id, session_id);
++  time = g_hash_table_lookup (self->requested, request);
++  if (time && (!*time || g_get_monotonic_time () < *time))
++    return;
++
++  g_hash_table_insert (self->requested, g_strdup (request), g_new0 (gint64, 1));
++  g_queue_push_tail (&self->requests, g_steal_pointer (&request));
++  cm_backup_run (self);
++}
+diff --git a/src/cm-client-private.h b/src/cm-client-private.h
+index a5cf522..ac80d00 100644
+--- a/src/cm-client-private.h
++++ b/src/cm-client-private.h
+@@ -42,6 +42,12 @@ int         cm_client_pop_event_id                (CmClient            *self);
+ CmDb       *cm_client_get_db                      (CmClient            *self);
+ CmNet      *cm_client_get_net                     (CmClient            *self);
+ CmEnc      *cm_client_get_enc                     (CmClient            *self);
++CmBackup   *cm_client_get_backup                  (CmClient            *self);
++void        cm_client_backup_changed              (CmClient            *self);
++void        cm_client_retry_decrypt               (CmClient            *self);
++void        cm_client_request_room_key            (CmClient            *self,
++                                                   const char          *room_id,
++                                                   const char          *session_id);
+ void        cm_client_set_db                      (CmClient            *self,
+                                                    CmDb                *db);
+ const char *cm_client_get_filter_id               (CmClient            *self);
+diff --git a/src/cm-client.c b/src/cm-client.c
+index f8a1e8d..bea2e5e 100644
+--- a/src/cm-client.c
++++ b/src/cm-client.c
+@@ -18,6 +18,7 @@
+ #include <libsecret/secret.h>
+ #include <libsoup/soup.h>
+ 
++#include "cm-backup-private.h"
+ #include "cm-net-private.h"
+ #include "cm-utils.h"
+ #include "cm-utils-private.h"
+@@ -59,6 +60,8 @@
+ #define KEY_TIMEOUT         10000 /* milliseconds */
+ #define URI_REQUEST_TIMEOUT 30    /* seconds */
+ #define SYNC_TIMEOUT        30000 /* milliseconds */
++/* How long something encrypted with the old fallback key may be on the way */
++#define FALLBACK_KEY_LIFETIME (G_TIME_SPAN_HOUR)
+ 
+ struct _CmClient
+ {
+@@ -84,8 +87,12 @@ struct _CmClient
+   char           *filter_id;
+   char           *next_batch;
+   char           *key;
++  /* What's being uploaded, to try again if that fails */
++  char           *uploading_key;
+   char           *pickle_key;
+ 
++  CmBackup       *backup;
++
+   CmUserList     *user_list;
+   /* direct_rooms are set on initial sync from 'account_data',
+    * which will then be moved to joined_rooms later */
+@@ -132,6 +139,8 @@ struct _CmClient
+   gboolean        save_client_pending;
+   /* How many one time keys the server asked for */
+   size_t          missing_keys;
++  /* When to forget the old fallback key, 0 if there's none */
++  gint64          fallback_expiry;
+   gboolean        save_secret_pending;
+   gboolean        is_saving_client;
+   gboolean        is_saving_secret;
+@@ -155,6 +164,7 @@ enum {
+ enum {
+   STATUS_CHANGED,
+   ACCESS_TOKEN_CHANGED,
++  KEY_BACKUP_CHANGED,
+   N_SIGNALS
+ };
+ 
+@@ -170,6 +180,8 @@ const char *filter_json_str = "{ \"room\": { "
+ static void     matrix_start_sync      (CmClient *self,
+                                         gpointer  tsk);
+ static void     matrix_upload_key      (CmClient *self);
++static void     client_set_enc         (CmClient *self,
++                                        CmEnc    *enc);
+ static gboolean handle_matrix_glitches (CmClient *self,
+                                         GError   *error);
+ 
+@@ -299,6 +311,7 @@ client_reset_state (CmClient *self)
+   self->is_sync = FALSE;
+   g_clear_pointer (&self->next_batch, g_free);
+   g_clear_pointer (&self->key, g_free);
++  g_clear_pointer (&self->uploading_key, g_free);
+   g_clear_pointer (&self->pickle_key, gcry_free);
+   g_clear_pointer (&self->filter_id, g_free);
+ 
+@@ -573,6 +586,7 @@ cm_client_finalize (GObject *object)
+   g_clear_pointer (&self->sync.oneshot.queued, g_ptr_array_unref);
+   g_clear_pointer (&self->sync.oneshot.running, g_ptr_array_unref);
+ 
++  g_clear_object (&self->backup);
+   g_clear_object (&self->cm_account);
+   g_clear_object (&self->cm_net);
+   g_clear_object (&self->user_list);
+@@ -592,6 +606,8 @@ cm_client_finalize (GObject *object)
+   g_free (self->homeserver);
+   g_free (self->device_id);
+   g_free (self->device_name);
++  g_free (self->key);
++  g_free (self->uploading_key);
+   gcry_free (self->password);
+   gcry_free (self->pickle_key);
+ 
+@@ -628,6 +644,19 @@ cm_client_class_init (CmClientClass *klass)
+                   G_SIGNAL_RUN_LAST,
+                   0, NULL, NULL, NULL,
+                   G_TYPE_NONE, 0);
++
++  /**
++   * CmClient::key-backup-changed:
++   * @self: a #CmClient
++   *
++   * Emitted when the result of [method@Client.get_key_backup_state] changed
++   */
++  signals [KEY_BACKUP_CHANGED] =
++    g_signal_new ("key-backup-changed",
++                  G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST,
++                  0, NULL, NULL, NULL,
++                  G_TYPE_NONE, 0);
+ }
+ 
+ static void
+@@ -637,6 +666,7 @@ cm_client_init (CmClient *self)
+   cm_user_set_client (CM_USER (self->cm_account), self);
+ 
+   self->cm_net = cm_net_new ();
++  self->backup = cm_backup_new (self);
+   self->user_list = cm_user_list_new (self);
+   self->cancellable = g_cancellable_new ();
+   self->joined_rooms = g_list_store_new (CM_TYPE_ROOM);
+@@ -713,7 +743,8 @@ cm_client_new_from_secret (gpointer  secret_retrievable,
+   g_autoptr(SecretValue) value = NULL;
+   const char *homeserver, *credentials = NULL;
+   const char *login_username;
+-  char *password, *token, *device_id;
++  char *password, *token, *device_id, *backup_key;
++  g_autofree char *backup_version = NULL;
+   char *password_str = NULL, *token_str = NULL;
+   g_autofree char *username = NULL;
+   g_autofree char *enabled = NULL;
+@@ -766,6 +797,11 @@ cm_client_new_from_secret (gpointer  secret_retrievable,
+     cm_client_set_pickle_key (self, pickle);
+   }
+ 
++  backup_key = client_get_value (credentials, "\"backup-key\"");
++  backup_version = client_get_value (credentials, "\"backup-version\"");
++  cm_backup_load (self->backup, backup_key, backup_version);
++  cm_utils_free_buffer (backup_key);
++
+   self->is_self_change = FALSE;
+ 
+   cm_utils_free_buffer (device_id);
+@@ -998,7 +1034,7 @@ db_load_client_cb (GObject      *obj,
+       const char *pickle;
+ 
+       pickle = g_object_get_data (G_OBJECT (result), "pickle");
+-      self->cm_enc = cm_enc_new (self->cm_db, pickle, self->pickle_key);
++      client_set_enc (self, cm_enc_new (self->cm_db, pickle, self->pickle_key));
+     }
+ 
+   if (self->cm_enc)
+@@ -1103,6 +1139,131 @@ cm_client_get_enc (CmClient *self)
+   return self->cm_enc;
+ }
+ 
++CmBackup *
++cm_client_get_backup (CmClient *self)
++{
++  g_return_val_if_fail (CM_IS_CLIENT (self), NULL);
++
++  return self->backup;
++}
++
++/* The key of the backup is stored together with the password */
++void
++cm_client_backup_changed (CmClient *self)
++{
++  g_return_if_fail (CM_IS_CLIENT (self));
++
++  client_mark_for_save (self, -1, TRUE);
++}
++
++/* Try again to decrypt what's loaded. This asks the backup for missing keys. */
++void
++cm_client_retry_decrypt (CmClient *self)
++{
++  g_autoptr(GPtrArray) rooms = NULL;
++  GListModel *model;
++
++  g_return_if_fail (CM_IS_CLIENT (self));
++
++  if (!self->cm_enc)
++    return;
++
++  /* The list may change while waiting for the database */
++  rooms = g_ptr_array_new_with_free_func (g_object_unref);
++  model = G_LIST_MODEL (self->joined_rooms);
++  for (guint i = 0; i < g_list_model_get_n_items (model); i++)
++    g_ptr_array_add (rooms, g_list_model_get_item (model, i));
++
++  for (guint i = 0; i < rooms->len; i++)
++    cm_room_retry_decrypt (rooms->pdata[i], NULL);
++}
++
++/* Get a missing key from the backup, if there is one */
++void
++cm_client_request_room_key (CmClient   *self,
++                            const char *room_id,
++                            const char *session_id)
++{
++  g_return_if_fail (CM_IS_CLIENT (self));
++
++  cm_backup_request_key (self->backup, room_id, session_id);
++}
++
++/**
++ * cm_client_get_key_backup_state:
++ * @self: A #CmClient
++ *
++ * Get whether the backup of room keys on the server is used. See the
++ * `key-backup-changed` signal.
++ */
++CmKeyBackupState
++cm_client_get_key_backup_state (CmClient *self)
++{
++  g_return_val_if_fail (CM_IS_CLIENT (self), CM_KEY_BACKUP_OFF);
++
++  return cm_backup_get_state (self->backup);
++}
++
++/**
++ * cm_client_enable_key_backup_async:
++ * @self: A #CmClient
++ * @recovery_key: The recovery key or passphrase from another client
++ * @cancellable: (nullable): A #GCancellable
++ * @callback: The callback to run when ready
++ * @user_data: The user data for @callback
++ *
++ * Use the backup of room keys that's on the server. Missing keys are taken
++ * from it and new keys are saved to it. The key of the backup is stored in
++ * the keyring, @recovery_key isn't.
++ *
++ * The error is %G_IO_ERROR_NOT_FOUND if there's no backup and
++ * %G_IO_ERROR_PERMISSION_DENIED if @recovery_key is wrong.
++ */
++void
++cm_client_enable_key_backup_async (CmClient            *self,
++                                   const char          *recovery_key,
++                                   GCancellable        *cancellable,
++                                   GAsyncReadyCallback  callback,
++                                   gpointer             user_data)
++{
++  g_return_if_fail (CM_IS_CLIENT (self));
++
++  cm_backup_enable_async (self->backup, recovery_key, cancellable, callback,
++                          user_data);
++}
++
++/**
++ * cm_client_enable_key_backup_finish:
++ * @self: A #CmClient
++ * @result: A #GAsyncResult
++ * @error: The return location for a #GError
++ *
++ * Returns: %TRUE if the backup is used now
++ */
++gboolean
++cm_client_enable_key_backup_finish (CmClient      *self,
++                                    GAsyncResult  *result,
++                                    GError       **error)
++{
++  g_return_val_if_fail (CM_IS_CLIENT (self), FALSE);
++
++  return cm_backup_enable_finish (self->backup, result, error);
++}
++
++/**
++ * cm_client_disable_key_backup:
++ * @self: A #CmClient
++ *
++ * Stop using the backup and forget its key. The keys on the server are kept.
++ */
++void
++cm_client_disable_key_backup (CmClient *self)
++{
++  g_return_if_fail (CM_IS_CLIENT (self));
++
++  cm_backup_disable (self->backup);
++}
++
+ /**
+  * cm_client_set_db:
+  * @self: A #CmClient
+@@ -2033,8 +2194,7 @@ client_password_login_cb (GObject      *obj,
+     cm_client_set_homeserver (self, homeserver);
+   }
+ 
+-  g_clear_object (&self->cm_enc);
+-  self->cm_enc = cm_enc_new (self->cm_db, NULL, NULL);
++  client_set_enc (self, cm_enc_new (self->cm_db, NULL, NULL));
+   cm_enc_set_details (self->cm_enc,
+                       cm_client_get_user_id (self),
+                       cm_client_get_device_id (self));
+@@ -2145,6 +2305,57 @@ handle_one_time_keys (CmClient   *self,
+   return FALSE;
+ }
+ 
++/*
++ * The server has one time keys for a while only. When the last one is gone
++ * it gives the fallback key to whoever wants to send us something. Make a
++ * new one after it was used.
++ *
++ * @types is NULL if the server doesn't know about fallback keys.
++ */
++static gboolean
++handle_fallback_key (CmClient  *self,
++                     JsonArray *types)
++{
++  g_assert (CM_IS_CLIENT (self));
++
++  if (!types)
++    return FALSE;
++
++  /* The keys of the device have to be uploaded first, see handle_one_time_keys() */
++  if (self->key)
++    return FALSE;
++
++  /* There may be one from before the last start */
++  if (!self->fallback_expiry)
++    self->fallback_expiry = g_get_monotonic_time () + FALLBACK_KEY_LIFETIME;
++
++  if (self->fallback_expiry != G_MAXINT64 && g_get_monotonic_time () > self->fallback_expiry)
++    {
++      cm_enc_forget_old_fallback_key (self->cm_enc);
++      self->fallback_expiry = G_MAXINT64;
++      client_mark_for_save (self, TRUE, -1);
++    }
++
++  for (guint i = 0; i < json_array_get_length (types); i++)
++    if (g_strcmp0 (json_array_get_string_element (types, i), "signed_curve25519") == 0)
++      return FALSE;
++
++  if (!cm_enc_create_fallback_key (self->cm_enc))
++    return FALSE;
++
++  g_debug ("(%p) Upload a new fallback key", self);
++  self->fallback_expiry = g_get_monotonic_time () + FALLBACK_KEY_LIFETIME;
++  self->key = cm_enc_get_one_time_keys_json (self->cm_enc);
++  if (!self->key)
++    return FALSE;
++
++  /* We must not lose it once the server has it */
++  client_mark_for_save (self, TRUE, -1);
++  matrix_upload_key (self);
++
++  return TRUE;
++}
++
+ static void
+ upload_key_cb (GObject      *obj,
+                GAsyncResult *result,
+@@ -2178,16 +2389,54 @@ upload_key_cb (GObject      *obj,
+       return;
+     }
+   } else {
++    /* The keys of the device are only made once, after the login. Without them
++     * nobody can send us anything. */
++    if (!self->key && self->uploading_key && strstr (self->uploading_key, "\"device_keys\""))
++      self->key = g_steal_pointer (&self->uploading_key);
++
+     self->sync_failed = TRUE;
+     handle_matrix_glitches (self, error);
+     g_warning ("Error uploading key: %s", error->message);
+   }
++  g_clear_pointer (&self->uploading_key, g_free);
+ 
+   object = cm_utils_json_object_get_object (root, "one_time_key_counts");
+   if (!handle_one_time_keys (self, object))
+     maybe_sync_next (self);
+ }
+ 
++static void
++room_key_added_cb (CmClient   *self,
++                   const char *room_id,
++                   const char *session_id)
++{
++  CmRoom *room;
++
++  g_assert (CM_IS_CLIENT (self));
++
++  cm_backup_room_key_added (self->backup);
++
++  room = client_find_room (self, room_id, self->joined_rooms);
++  if (room)
++    cm_room_retry_decrypt (room, session_id);
++}
++
++/* @enc is taken */
++static void
++client_set_enc (CmClient *self,
++                CmEnc    *enc)
++{
++  g_assert (CM_IS_CLIENT (self));
++
++  g_clear_object (&self->cm_enc);
++  self->cm_enc = enc;
++
++  if (enc)
++    g_signal_connect_object (enc, "room-key-added",
++                             G_CALLBACK (room_key_added_cb),
++                             self, G_CONNECT_SWAPPED);
++}
++
+ static void
+ matrix_upload_key (CmClient *self)
+ {
+@@ -2197,6 +2446,8 @@ matrix_upload_key (CmClient *self)
+   g_assert (self->key);
+ 
+   key = g_steal_pointer (&self->key);
++  g_free (self->uploading_key);
++  self->uploading_key = g_strdup (key);
+ 
+   g_debug ("(%p) Upload key", self);
+   cm_net_send_data_async (self->cm_net, 2, key, strlen (key),
+@@ -2559,6 +2810,10 @@ handle_device_list (CmClient   *self,
+   n_items = g_list_model_get_n_items (G_LIST_MODEL (self->joined_rooms));
+   cm_user_list_device_changed (self->user_list, root, users);
+ 
++  /* E.g. there are only users that don't share a room with us anymore */
++  if (!users->len)
++    return;
++
+   for (guint i = 0; i < n_items; i++)
+     {
+       g_autoptr(CmRoom) room = NULL;
+@@ -2667,12 +2922,20 @@ matrix_take_red_pill_cb (GObject      *obj,
+         self->sync_failed = FALSE;
+         self->is_sync = TRUE;
+         g_signal_emit (self, signals[STATUS_CHANGED], 0);
++        /* We may have or get keys now that were missing before */
++        cm_client_retry_decrypt (self);
+       }
+   }
+ 
+   /* Whoever asked for this sync now has what the server had for us */
+   client_sync_once_complete (self, NULL);
+ 
++  cm_backup_run (self->backup);
++
++  /* One time keys are checked again when the upload of this one is done */
++  if (handle_fallback_key (self, cm_utils_json_object_get_array (root, "device_unused_fallback_key_types")))
++    return;
++
+   object = cm_utils_json_object_get_object (root, "device_one_time_keys_count");
+   if (handle_one_time_keys (self, object))
+     return;
+diff --git a/src/cm-client.h b/src/cm-client.h
+index be43f99..9d2862d 100644
+--- a/src/cm-client.h
++++ b/src/cm-client.h
+@@ -159,4 +159,17 @@ gboolean      cm_client_remove_pusher_sync            (CmClient            *self
+                                                        CmPusher            *pusher,
+                                                        GCancellable        *cancellable,
+                                                        GError             **error);
++
++CmKeyBackupState
++              cm_client_get_key_backup_state          (CmClient            *self);
++void          cm_client_enable_key_backup_async       (CmClient            *self,
++                                                       const char          *recovery_key,
++                                                       GCancellable        *cancellable,
++                                                       GAsyncReadyCallback  callback,
++                                                       gpointer             user_data);
++gboolean      cm_client_enable_key_backup_finish      (CmClient            *self,
++                                                       GAsyncResult        *result,
++                                                       GError             **error);
++void          cm_client_disable_key_backup            (CmClient            *self);
++
+ G_END_DECLS
+diff --git a/src/cm-db-private.h b/src/cm-db-private.h
+index 7563b54..6a6d5d3 100644
+--- a/src/cm-db-private.h
++++ b/src/cm-db-private.h
+@@ -27,6 +27,17 @@ typedef enum {
+   SESSION_MEGOLM_V1_OUT  = 4,
+ } CmSessionType;
+ 
++/* A room key for the backup on the server */
++typedef struct {
++  int      id;
++  char    *room_id;
++  char    *session_id;
++  char    *sender_key;
++  char    *ed25519_key;  /* nullable */
++  char    *session_key;
++  guint32  first_index;
++} CmDbBackupSession;
++
+ #define CMATRIX_ALGORITHM_A256CTR 1
+ 
+ #define CMATRIX_KEY_TYPE_OCT      1
+@@ -107,6 +118,23 @@ gpointer       cm_db_lookup_session                (CmDb                *self,
+                                                     const char          *pickle_key,
+                                                     const char          *room_id,
+                                                     CmSessionType        type);
++void           cm_db_backup_session_free           (CmDbBackupSession   *session);
++void           cm_db_update_decrypted_events       (CmDb                *self,
++                                                    CmRoom              *cm_room,
++                                                    GPtrArray           *events);
++void           cm_db_get_sessions_to_back_up_async (CmDb                *self,
++                                                    CmClient            *client,
++                                                    const char          *pickle_key,
++                                                    const char          *version,
++                                                    guint                max_count,
++                                                    GAsyncReadyCallback  callback,
++                                                    gpointer             user_data);
++GPtrArray     *cm_db_get_sessions_to_back_up_finish (CmDb               *self,
++                                                    GAsyncResult        *result,
++                                                    GError             **error);
++void           cm_db_mark_sessions_backed_up       (CmDb                *self,
++                                                    GPtrArray           *sessions,
++                                                    const char          *version);
+ void           cm_db_add_room_members              (CmDb                *self,
+                                                     CmRoom              *cm_room,
+                                                     GPtrArray           *members);
+diff --git a/src/cm-db.c b/src/cm-db.c
+index 98314bb..19335a2 100644
+--- a/src/cm-db.c
++++ b/src/cm-db.c
+@@ -34,6 +34,9 @@
+ 
+ /* increment when DB changes */
+ #define DB_VERSION 2
++/* To be used in SQL, the preprocessor doesn't know enum values */
++#define SESSION_MEGOLM_V1_IN_VALUE 3
++G_STATIC_ASSERT (SESSION_MEGOLM_V1_IN == SESSION_MEGOLM_V1_IN_VALUE);
+ 
+ struct _CmDb
+ {
+@@ -246,6 +249,9 @@ db_get_past_room_events (CmDb   *self,
+       root = cm_utils_json_object_get_object (json, "json");
+       encrypted = cm_utils_json_object_get_object (json, "encrypted");
+       cm_event = cm_room_event_new_from_json (cm_room, root, encrypted);
++      cm_event_set_key_from_backup (CM_EVENT (cm_event),
++                                    cm_utils_json_object_get_bool (cm_utils_json_object_get_object (json, "local"),
++                                                                   "key_from_backup"));
+       state = db_event_state_from_int (sqlite3_column_int (stmt, 1));
+       cm_event_set_state (CM_EVENT (cm_event), state);
+ 
+@@ -1556,43 +1562,6 @@ cm_db_save_client (CmDb  *self,
+                              status, sqlite3_errmsg (self->db));
+ }
+ 
+-static int
+-cm_db_get_room_id (CmDb       *self,
+-                   GTask      *task,
+-                   const char *room,
+-                   int         account_id)
+-{
+-  sqlite3_stmt *stmt;
+-  const char *error;
+-  int status;
+-
+-  g_assert (room && *room);
+-  g_assert (account_id);
+-
+-  sqlite3_prepare_v2 (self->db,
+-                      "SELECT rooms.id FROM rooms "
+-                      "WHERE room_name=? and account_id=?",
+-                      -1, &stmt, NULL);
+-  matrix_bind_text (stmt, 1, room, "binding when getting room id");
+-  matrix_bind_int (stmt, 2, account_id, "binding when getting room id");
+-
+-  status = sqlite3_step (stmt);
+-  if (status == SQLITE_ROW)
+-    return sqlite3_column_int (stmt, 0);
+-
+-  if (status == SQLITE_DONE)
+-    error = "Room not found in db";
+-  else
+-    error = sqlite3_errmsg (self->db);
+-
+-  g_task_return_new_error (task,
+-                           G_IO_ERROR,
+-                           G_IO_ERROR_FAILED,
+-                           "Couldn't find room %s. error: %s",
+-                           room, error);
+-  return 0;
+-}
+-
+ static GPtrArray *
+ cm_db_get_rooms (CmDb       *self,
+                  int         account_id,
+@@ -1884,8 +1853,9 @@ db_add_session (CmDb  *self,
+       return;
+     }
+ 
++  /* A key can arrive before we know about the room */
+   if (room)
+-    room_id = cm_db_get_room_id (self, task, room, account_id);
++    room_id = matrix_db_get_room_id (self, account_id, room, FALSE);
+ 
+   status = sqlite3_prepare_v2 (self->db,
+                                /*                        1           2         3 */
+@@ -1894,7 +1864,11 @@ db_add_session (CmDb  *self,
+                                "type,pickle,room_id,time,session_state,origin_server_ts,json_data) "
+                                "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) "
+                                "ON CONFLICT(account_id, sender_key, session_id) DO UPDATE SET "
+-                               "pickle=?5, session_state=?8",
++                               "pickle=?5, session_state=?8, "
++                               /* An incoming session only changes when there's a key that
++                                * decrypts more messages. The backup shall get that one. */
++                               "json_data=CASE WHEN type=" STRING (SESSION_MEGOLM_V1_IN_VALUE) " AND json_valid(json_data) "
++                               "THEN json_remove(json_data,'$.backup') ELSE json_data END",
+                                -1, &stmt, NULL);
+ 
+   matrix_bind_int (stmt, 1, account_id, "binding when adding session");
+@@ -1921,6 +1895,15 @@ db_add_session (CmDb  *self,
+     json_object_set_string_member (child, "first_pickle", pickle);
+     if (type == SESSION_MEGOLM_V1_IN && cm_olm_get_sender_id (session))
+       json_object_set_string_member (child, "sender", cm_olm_get_sender_id (session));
++    if (type == SESSION_MEGOLM_V1_IN && room)
++      json_object_set_string_member (child, "room", room);
++    if (cm_olm_get_ed25519_key (session))
++      json_object_set_string_member (child, "ed25519", cm_olm_get_ed25519_key (session));
++    if (cm_olm_get_backup_version (session))
++      {
++        json_object_set_string_member (child, "from_backup", cm_olm_get_backup_version (session));
++        json_object_set_string_member (json, "backup", cm_olm_get_backup_version (session));
++      }
+     json_str = cm_utils_json_object_to_string (json, FALSE);
+ 
+     matrix_bind_text (stmt, 10, json_str, "binding when adding session");
+@@ -2019,6 +2002,223 @@ cm_db_find_file_enc (CmDb  *self,
+   g_task_return_pointer (task, file, cm_enc_file_info_free);
+ }
+ 
++/* The session that decrypts what was encrypted with an outgoing one. @json_data
++ * has that one as it was before the first message. */
++static CmOlm *
++db_own_session_new (const char *json_data,
++                    const char *session_id,
++                    const char *sender_key,
++                    const char *pickle_key)
++{
++  g_autoptr(JsonObject) json = NULL;
++  g_autoptr(CmOlm) out_session = NULL;
++  g_autofree char *pickle = NULL;
++  const char *session_key;
++
++  json = cm_utils_string_to_json_object (json_data);
++  pickle = g_strdup (cm_utils_json_object_get_string (cm_utils_json_object_get_object (json, "local"),
++                                                      "first_pickle"));
++  if (!pickle)
++    return NULL;
++
++  out_session = cm_olm_new_from_pickle (pickle, pickle_key, sender_key, SESSION_MEGOLM_V1_OUT);
++  session_key = out_session ? cm_olm_get_session_key (out_session) : NULL;
++  if (!session_key)
++    return NULL;
++
++  return cm_olm_in_group_new (session_key, sender_key, session_id);
++}
++
++/*
++ * There's only one row for both the outgoing and the incoming session of what
++ * we send, the one of the outgoing. Make the incoming session from it.
++ */
++static CmOlm *
++db_lookup_own_session (CmDb       *self,
++                       int         account_id,
++                       const char *username,
++                       const char *session_id,
++                       const char *sender_key,
++                       const char *pickle_key,
++                       const char *room)
++{
++  CmOlm *session = NULL;
++  sqlite3_stmt *stmt;
++
++  sqlite3_prepare_v2 (self->db,
++                      "SELECT json_data FROM sessions "
++                      "WHERE account_id=? AND sender_key=? AND type=? AND session_id=?",
++                      -1, &stmt, NULL);
++  matrix_bind_int (stmt, 1, account_id, "binding when looking up own session");
++  matrix_bind_text (stmt, 2, sender_key, "binding when looking up own session");
++  matrix_bind_int (stmt, 3, SESSION_MEGOLM_V1_OUT, "binding when looking up own session");
++  matrix_bind_text (stmt, 4, session_id, "binding when looking up own session");
++
++  if (sqlite3_step (stmt) == SQLITE_ROW)
++    session = db_own_session_new ((const char *)sqlite3_column_text (stmt, 0),
++                                  session_id, sender_key, pickle_key);
++  sqlite3_finalize (stmt);
++
++  if (session)
++    {
++      g_autoptr(GRefString) sender_id = g_ref_string_new_intern (username);
++
++      cm_olm_set_sender_details (session, room, sender_id);
++    }
++
++  return session;
++}
++
++void
++cm_db_backup_session_free (CmDbBackupSession *session)
++{
++  if (!session)
++    return;
++
++  g_free (session->room_id);
++  g_free (session->session_id);
++  g_free (session->sender_key);
++  g_free (session->ed25519_key);
++  cm_utils_free_buffer (session->session_key);
++  g_free (session);
++}
++
++static void
++db_mark_session_backed_up (CmDb       *self,
++                           int         id,
++                           const char *version)
++{
++  sqlite3_stmt *stmt;
++
++  sqlite3_prepare_v2 (self->db,
++                      "UPDATE sessions SET json_data=json_set("
++                      "CASE WHEN json_valid(json_data) THEN json_data ELSE '{}' END,'$.backup',?) WHERE id=?;",
++                      -1, &stmt, NULL);
++  matrix_bind_text (stmt, 1, version, "binding when marking session");
++  matrix_bind_int (stmt, 2, id, "binding when marking session");
++  if (sqlite3_step (stmt) != SQLITE_DONE)
++    g_warning ("Failed to mark session: %s", sqlite3_errmsg (self->db));
++  sqlite3_finalize (stmt);
++}
++
++static void
++db_mark_sessions_backed_up (CmDb  *self,
++                            GTask *task)
++{
++  const char *version;
++  GPtrArray *sessions;
++
++  g_assert (g_thread_self () == self->worker_thread);
++
++  version = g_object_get_data (G_OBJECT (task), "version");
++  sessions = g_object_get_data (G_OBJECT (task), "sessions");
++
++  sqlite3_exec (self->db, "BEGIN TRANSACTION;", NULL, NULL, NULL);
++  for (guint i = 0; i < sessions->len; i++)
++    db_mark_session_backed_up (self, ((CmDbBackupSession *)sessions->pdata[i])->id, version);
++  sqlite3_exec (self->db, "END TRANSACTION;", NULL, NULL, NULL);
++
++  g_task_return_boolean (task, TRUE);
++}
++
++static void
++db_get_sessions_to_back_up (CmDb  *self,
++                            GTask *task)
++{
++  const char *username, *device, *version, *pickle_key;
++  g_autoptr(GPtrArray) sessions = NULL;
++  g_autoptr(GArray) broken = NULL;
++  sqlite3_stmt *stmt;
++  int account_id;
++
++  g_assert (g_thread_self () == self->worker_thread);
++
++  username = g_object_get_data (G_OBJECT (task), "username");
++  device = g_object_get_data (G_OBJECT (task), "device");
++  version = g_object_get_data (G_OBJECT (task), "version");
++  pickle_key = g_object_get_data (G_OBJECT (task), "pickle-key");
++
++  account_id = matrix_db_get_account_id (self, username, device, NULL, FALSE);
++  sessions = g_ptr_array_new_with_free_func ((GDestroyNotify)cm_db_backup_session_free);
++  broken = g_array_new (FALSE, FALSE, sizeof (int));
++
++  sqlite3_prepare_v2 (self->db,
++                      "SELECT sessions.id,type,pickle,sessions.json_data,sender_key,session_id,"
++                      "COALESCE(room_name,json_extract(sessions.json_data,'$.local.room')) AS room,"
++                      "COALESCE(json_extract(sessions.json_data,'$.local.ed25519'),"
++                      "(SELECT ed25519_key FROM user_devices WHERE curve25519_key=sender_key LIMIT 1)) "
++                      "FROM sessions LEFT JOIN rooms ON rooms.id=sessions.room_id "
++                      "WHERE sessions.account_id=?1 AND type IN (?2,?3) AND room IS NOT NULL "
++                      "AND (NOT COALESCE(json_valid(sessions.json_data),0) OR "
++                      "     COALESCE(json_extract(sessions.json_data,'$.backup'),'')!=?4) "
++                      "ORDER BY sessions.id LIMIT ?5",
++                      -1, &stmt, NULL);
++  matrix_bind_int (stmt, 1, account_id, "binding when getting sessions");
++  matrix_bind_int (stmt, 2, SESSION_MEGOLM_V1_IN, "binding when getting sessions");
++  matrix_bind_int (stmt, 3, SESSION_MEGOLM_V1_OUT, "binding when getting sessions");
++  matrix_bind_text (stmt, 4, version, "binding when getting sessions");
++  matrix_bind_int (stmt, 5, GPOINTER_TO_INT (g_object_get_data (G_OBJECT (task), "max-count")),
++                   "binding when getting sessions");
++
++  while (sqlite3_step (stmt) == SQLITE_ROW)
++    {
++      g_autoptr(CmOlm) olm = NULL;
++      CmDbBackupSession *session;
++      const char *sender_key, *session_id;
++      char *session_key = NULL;
++      int id;
++
++      id = sqlite3_column_int (stmt, 0);
++      sender_key = (const char *)sqlite3_column_text (stmt, 4);
++      session_id = (const char *)sqlite3_column_text (stmt, 5);
++
++      if (sqlite3_column_int (stmt, 1) == SESSION_MEGOLM_V1_OUT)
++        {
++          olm = db_own_session_new ((const char *)sqlite3_column_text (stmt, 3),
++                                    session_id, sender_key, pickle_key);
++        }
++      else
++        {
++          g_autofree char *pickle = g_strdup ((const char *)sqlite3_column_text (stmt, 2));
++
++          olm = cm_olm_new_from_pickle (pickle, pickle_key, sender_key, SESSION_MEGOLM_V1_IN);
++        }
++
++      if (olm)
++        session_key = cm_olm_export (olm, cm_olm_get_first_known_index (olm));
++
++      if (!session_key)
++        {
++          g_array_append_val (broken, id);
++          continue;
++        }
++
++      session = g_new0 (CmDbBackupSession, 1);
++      session->id = id;
++      session->room_id = g_strdup ((const char *)sqlite3_column_text (stmt, 6));
++      session->session_id = g_strdup (session_id);
++      session->sender_key = g_strdup (sender_key);
++      session->ed25519_key = g_strdup ((const char *)sqlite3_column_text (stmt, 7));
++      session->session_key = session_key;
++      session->first_index = cm_olm_get_first_known_index (olm);
++      g_ptr_array_add (sessions, session);
++    }
++  sqlite3_finalize (stmt);
++
++  /* Don't try these again and again */
++  for (guint i = 0; i < broken->len; i++)
++    db_mark_session_backed_up (self, g_array_index (broken, int, i), version);
++
++  /* There may be more, the caller has to ask again */
++  if (broken->len && !sessions->len)
++    {
++      db_get_sessions_to_back_up (self, task);
++      return;
++    }
++
++  g_task_return_pointer (task, g_steal_pointer (&sessions), (GDestroyNotify)g_ptr_array_unref);
++}
++
+ static void
+ db_lookup_session (CmDb  *self,
+                    GTask *task)
+@@ -2114,10 +2314,18 @@ db_lookup_session (CmDb  *self,
+ 
+               cm_olm_set_sender_details (session, room, sender_id);
+             }
++
++          cm_olm_set_backup_version (session,
++                                     cm_utils_json_object_get_string (cm_utils_json_object_get_object (json, "local"),
++                                                                      "from_backup"));
+         }
+     }
+ 
+   sqlite3_finalize (stmt);
++
++  if (!session && type == SESSION_MEGOLM_V1_IN)
++    session = db_lookup_own_session (self, account_id, username, session_id, sender_key, pickle_key, room);
++
+   g_task_return_pointer (task, session, g_object_unref);
+ }
+ 
+@@ -2486,6 +2694,95 @@ db_add_room_members (CmDb  *self,
+   g_task_return_boolean (task, TRUE);
+ }
+ 
++static char *
++db_event_to_json_str (CmEvent *event)
++{
++  g_autoptr(JsonObject) encrypted = NULL;
++  g_autoptr(JsonObject) object = NULL;
++  g_autoptr(JsonObject) json = NULL;
++  g_autoptr(JsonObject) local = NULL;
++
++  json = cm_event_get_json (event);
++  encrypted = cm_event_get_encrypted_json (event);
++
++  object = json_object_new ();
++  if (json)
++    json_object_set_object_member (object, "json", g_steal_pointer (&json));
++  if (encrypted)
++    json_object_set_object_member (object, "encrypted", g_steal_pointer (&encrypted));
++
++  local = json_object_new ();
++  if (cm_event_get_txn_id (event))
++    json_object_set_string_member (local, "txnid", cm_event_get_txn_id (event));
++  if (cm_event_is_key_from_backup (event))
++    json_object_set_boolean_member (local, "key_from_backup", TRUE);
++  if (json_object_get_size (local))
++    json_object_set_object_member (object, "local", g_steal_pointer (&local));
++
++  return cm_utils_json_object_to_string (object, FALSE);
++}
++
++/* Save events that were decrypted later than they came */
++static void
++db_update_decrypted_events (CmDb  *self,
++                            GTask *task)
++{
++  const char *username, *device, *room;
++  GPtrArray *events;
++  int room_id, account_id;
++
++  g_assert (CM_IS_DB (self));
++  g_assert (G_IS_TASK (task));
++  g_assert (g_thread_self () == self->worker_thread);
++  g_assert (self->db);
++
++  username = g_object_get_data (G_OBJECT (task), "username");
++  device = g_object_get_data (G_OBJECT (task), "device");
++  room = g_object_get_data (G_OBJECT (task), "room");
++  events = g_object_get_data (G_OBJECT (task), "events");
++
++  account_id = matrix_db_get_account_id (self, username, device, NULL, FALSE);
++  room_id = matrix_db_get_room_id (self, account_id, room, FALSE);
++  if (!room_id)
++    {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
++                               "Account or Room not found in db");
++      return;
++    }
++
++  sqlite3_exec (self->db, "BEGIN TRANSACTION;", NULL, NULL, NULL);
++  for (guint i = 0; i < events->len; i++)
++    {
++      CmEvent *event = events->pdata[i];
++      g_autofree char *json_str = NULL;
++      sqlite3_stmt *stmt;
++      int replaces_id;
++
++      json_str = db_event_to_json_str (event);
++      replaces_id = db_get_room_event_id (self, room_id, NULL, cm_event_get_replaces_id (event));
++
++      sqlite3_prepare_v2 (self->db,
++                          "UPDATE room_events SET event_type=?1,json_data=?2,decryption=?3,"
++                          "replaces_event_id=COALESCE(?4,replaces_event_id) "
++                          "WHERE room_id=?5 AND event_uid=?6 AND event_type=?7;",
++                          -1, &stmt, NULL);
++      matrix_bind_int (stmt, 1, cm_event_get_m_type (event), "binding when updating event");
++      matrix_bind_text (stmt, 2, json_str, "binding when updating event");
++      matrix_bind_int (stmt, 3, db_event_get_decryption_value (event), "binding when updating event");
++      if (replaces_id)
++        matrix_bind_int (stmt, 4, replaces_id, "binding when updating event");
++      matrix_bind_int (stmt, 5, room_id, "binding when updating event");
++      matrix_bind_text (stmt, 6, cm_event_get_id (event), "binding when updating event");
++      matrix_bind_int (stmt, 7, CM_M_ROOM_ENCRYPTED, "binding when updating event");
++      if (sqlite3_step (stmt) != SQLITE_DONE)
++        g_warning ("Failed to update event: %s", sqlite3_errmsg (self->db));
++      sqlite3_finalize (stmt);
++    }
++  sqlite3_exec (self->db, "END TRANSACTION;", NULL, NULL, NULL);
++
++  g_task_return_boolean (task, TRUE);
++}
++
+ static void
+ db_add_room_events (CmDb  *self,
+                     GTask *task)
+@@ -2530,18 +2827,12 @@ db_add_room_events (CmDb  *self,
+ 
+   for (guint i = 0; i < events->len; i++)
+     {
+-      g_autoptr(JsonObject) encrypted = NULL;
+-      g_autoptr(JsonObject) json_obj = NULL;
+-      g_autoptr(JsonObject) json = NULL;
+-      JsonObject *local = NULL;
+       CmEvent *event = events->pdata[i];
+       g_autofree char *json_str = NULL;
+       const char *sender;
+       int member_id, replaces_id, replaces_cache_id = 0;
+       int event_state, status;
+ 
+-      json = cm_event_get_json (event);
+-      encrypted = cm_event_get_encrypted_json (event);
+       sender = cm_event_get_sender_id (event);
+ 
+       member_id = db_get_room_member_id (self, account_id, room_id, sender, NULL, TRUE);
+@@ -2559,23 +2850,7 @@ db_add_room_events (CmDb  *self,
+         replaces_cache_id = db_get_room_cache_event_id (self, room_id,
+                                                         cm_event_get_replaces_id (event), TRUE);
+ 
+-      json_obj = json_object_new ();
+-      if (json)
+-        json_object_set_object_member (json_obj, "json", g_steal_pointer (&json));
+-      if (encrypted)
+-        json_object_set_object_member (json_obj, "encrypted", g_steal_pointer (&encrypted));
+-
+-      if (cm_event_get_txn_id (event))
+-        {
+-          local = json_object_new ();
+-          json_object_set_string_member (local, "txnid",
+-                                         cm_event_get_txn_id (event));
+-        }
+-
+-      if (local)
+-        json_object_set_object_member (json_obj, "local", local);
+-
+-      json_str = cm_utils_json_object_to_string (json_obj, FALSE);
++      json_str = db_event_to_json_str (event);
+       event_state = db_event_state_to_int (cm_event_get_state (event));
+ 
+       sqlite3_prepare_v2 (self->db,
+@@ -3610,6 +3885,123 @@ cm_db_add_room_events (CmDb      *self,
+     g_debug ("Error getting session: %s", error->message);
+ }
+ 
++/**
++ * cm_db_update_decrypted_events:
++ * @self: A #CmDb
++ * @cm_room: The room of @events
++ * @events: (element-type CmEvent): Events that could be decrypted now
++ *
++ * Replace what was saved when @events couldn't be decrypted yet
++ */
++void
++cm_db_update_decrypted_events (CmDb      *self,
++                               CmRoom    *cm_room,
++                               GPtrArray *events)
++{
++  g_autoptr(GTask) task = NULL;
++  g_autoptr(GError) error = NULL;
++  CmClient *client;
++
++  g_return_if_fail (CM_IS_DB (self));
++  g_return_if_fail (CM_IS_ROOM (cm_room));
++
++  if (!events || !events->len)
++    return;
++
++  client = cm_room_get_client (cm_room);
++
++  task = g_task_new (self, NULL, NULL, NULL);
++  g_object_ref (task);
++  g_task_set_source_tag (task, cm_db_update_decrypted_events);
++  g_task_set_task_data (task, db_update_decrypted_events, NULL);
++  g_object_set_data_full (G_OBJECT (task), "events", g_ptr_array_ref (events), (GDestroyNotify)g_ptr_array_unref);
++  g_object_set_data_full (G_OBJECT (task), "room", g_strdup (cm_room_get_id (cm_room)), g_free);
++  g_object_set_data_full (G_OBJECT (task), "username", g_strdup (cm_client_get_user_id (client)), g_free);
++  g_object_set_data_full (G_OBJECT (task), "device", g_strdup (cm_client_get_device_id (client)), g_free);
++
++  g_async_queue_push (self->queue, task);
++  cm_db_wait_for_completion (task);
++
++  if (!g_task_propagate_boolean (task, &error))
++    g_warning ("Failed to save decrypted events: %s", error->message);
++}
++
++/**
++ * cm_db_get_sessions_to_back_up_async:
++ * @version: The version of the backup
++ * @max_count: How many at once
++ *
++ * Get room keys that aren't in that version of the backup yet
++ */
++void
++cm_db_get_sessions_to_back_up_async (CmDb                *self,
++                                     CmClient            *client,
++                                     const char          *pickle_key,
++                                     const char          *version,
++                                     guint                max_count,
++                                     GAsyncReadyCallback  callback,
++                                     gpointer             user_data)
++{
++  GTask *task;
++
++  g_return_if_fail (CM_IS_DB (self));
++  g_return_if_fail (CM_IS_CLIENT (client));
++  g_return_if_fail (pickle_key && *pickle_key);
++  g_return_if_fail (version && *version);
++
++  task = g_task_new (self, NULL, callback, user_data);
++  g_task_set_source_tag (task, cm_db_get_sessions_to_back_up_async);
++  g_task_set_task_data (task, db_get_sessions_to_back_up, NULL);
++  g_object_set_data_full (G_OBJECT (task), "username", g_strdup (cm_client_get_user_id (client)), g_free);
++  g_object_set_data_full (G_OBJECT (task), "device", g_strdup (cm_client_get_device_id (client)), g_free);
++  g_object_set_data_full (G_OBJECT (task), "version", g_strdup (version), g_free);
++  g_object_set_data_full (G_OBJECT (task), "pickle-key", g_strdup (pickle_key),
++                          (GDestroyNotify)cm_utils_free_buffer);
++  g_object_set_data (G_OBJECT (task), "max-count", GUINT_TO_POINTER (max_count));
++
++  g_async_queue_push (self->queue, task);
++}
++
++/* Returns: (transfer full) (element-type CmDbBackupSession) */
++GPtrArray *
++cm_db_get_sessions_to_back_up_finish (CmDb          *self,
++                                      GAsyncResult  *result,
++                                      GError       **error)
++{
++  g_return_val_if_fail (CM_IS_DB (self), NULL);
++  g_return_val_if_fail (G_IS_TASK (result), NULL);
++
++  return g_task_propagate_pointer (G_TASK (result), error);
++}
++
++/**
++ * cm_db_mark_sessions_backed_up:
++ * @sessions: (element-type CmDbBackupSession): The sessions the server has now
++ * @version: The version of the backup
++ */
++void
++cm_db_mark_sessions_backed_up (CmDb       *self,
++                               GPtrArray  *sessions,
++                               const char *version)
++{
++  g_autoptr(GTask) task = NULL;
++
++  g_return_if_fail (CM_IS_DB (self));
++  g_return_if_fail (sessions);
++  g_return_if_fail (version && *version);
++
++  task = g_task_new (self, NULL, NULL, NULL);
++  g_object_ref (task);
++  g_task_set_source_tag (task, cm_db_mark_sessions_backed_up);
++  g_task_set_task_data (task, db_mark_sessions_backed_up, NULL);
++  g_object_set_data_full (G_OBJECT (task), "sessions", g_ptr_array_ref (sessions), (GDestroyNotify)g_ptr_array_unref);
++  g_object_set_data_full (G_OBJECT (task), "version", g_strdup (version), g_free);
++
++  g_async_queue_push (self->queue, task);
++  cm_db_wait_for_completion (task);
++  g_task_propagate_boolean (task, NULL);
++}
++
+ void
+ cm_db_get_past_events_async (CmDb                *self,
+                              CmRoom              *room,
+diff --git a/src/cm-enc-private.h b/src/cm-enc-private.h
+index 21a1399..1945cdd 100644
+--- a/src/cm-enc-private.h
++++ b/src/cm-enc-private.h
+@@ -57,6 +57,7 @@ void           cm_enc_set_details                (CmEnc               *self,
+                                                   const char          *device_id);
+ char          *cm_enc_get_pickle                 (CmEnc               *self);
+ char          *cm_enc_get_pickle_key             (CmEnc               *self);
++const char    *cm_enc_peek_pickle_key            (CmEnc               *self);
+ char          *cm_enc_sign_string                (CmEnc               *self,
+                                                   const char          *str,
+                                                   size_t               len);
+@@ -69,6 +70,8 @@ size_t         cm_enc_max_one_time_keys          (CmEnc               *self);
+ size_t         cm_enc_create_one_time_keys       (CmEnc               *self,
+                                                   size_t               count);
+ void           cm_enc_publish_one_time_keys      (CmEnc               *self);
++gboolean       cm_enc_create_fallback_key        (CmEnc               *self);
++void           cm_enc_forget_old_fallback_key    (CmEnc               *self);
+ JsonObject    *cm_enc_get_one_time_keys          (CmEnc               *self);
+ char          *cm_enc_get_one_time_keys_json     (CmEnc               *self);
+ char          *cm_enc_get_device_keys_json       (CmEnc               *self);
+@@ -78,6 +81,13 @@ char          *cm_enc_handle_join_room_encrypted (CmEnc               *self,
+                                                   CmRoom              *room,
+                                                   const char          *sender,
+                                                   JsonObject          *object);
++gboolean       cm_enc_import_room_key            (CmEnc               *self,
++                                                  const char          *room_id,
++                                                  const char          *session_id,
++                                                  const char          *version,
++                                                  JsonObject          *object);
++gboolean       cm_enc_is_session_from_backup     (CmEnc               *self,
++                                                  const char          *session_id);
+ JsonObject    *cm_enc_encrypt_for_chat           (CmEnc               *self,
+                                                   CmRoom              *room,
+                                                   const char          *message);
+diff --git a/src/cm-enc.c b/src/cm-enc.c
+index 3f0d2f8..9461991 100644
+--- a/src/cm-enc.c
++++ b/src/cm-enc.c
+@@ -72,6 +72,13 @@ struct _CmEnc
+ 
+ G_DEFINE_TYPE (CmEnc, cm_enc, G_TYPE_OBJECT)
+ 
++enum {
++  ROOM_KEY_ADDED,
++  N_SIGNALS
++};
++
++static guint signals[N_SIGNALS];
++
+ static void
+ free_all_details (CmEnc *self)
+ {
+@@ -273,6 +280,14 @@ cm_enc_class_init (CmEncClass *klass)
+   GObjectClass *object_class  = G_OBJECT_CLASS (klass);
+ 
+   object_class->finalize = cm_enc_finalize;
++
++  /* Parameters: The room ID and the session ID */
++  signals[ROOM_KEY_ADDED] =
++    g_signal_new ("room-key-added",
++                  G_TYPE_FROM_CLASS (klass),
++                  G_SIGNAL_RUN_LAST,
++                  0, NULL, NULL, NULL,
++                  G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
+ }
+ 
+ 
+@@ -446,6 +461,15 @@ cm_enc_get_pickle_key (CmEnc *self)
+   return g_strdup (self->pickle_key);
+ }
+ 
++/* Like cm_enc_get_pickle_key(), but doesn't copy it to unsafe memory */
++const char *
++cm_enc_peek_pickle_key (CmEnc *self)
++{
++  g_return_val_if_fail (CM_IS_ENC (self), NULL);
++
++  return self->pickle_key;
++}
++
+ /**
+  * cm_enc_sign_string:
+  * @self: A #CmEnc
+@@ -662,6 +686,85 @@ cm_enc_publish_one_time_keys (CmEnc *self)
+  * Returns: (nullable) (transfer full): The unpublished one time keys.
+  * Free with g_free()
+  */
++/* The key that isn't uploaded yet, if any */
++static JsonObject *
++enc_get_unpublished_fallback_key (CmEnc *self)
++{
++  g_autoptr(JsonObject) object = NULL;
++  g_autofree char *buffer = NULL;
++  JsonObject *child;
++  size_t length;
++
++  length = olm_account_unpublished_fallback_key_length (self->account);
++  buffer = g_malloc0 (length + 1);
++  if (olm_account_unpublished_fallback_key (self->account, buffer, length) == olm_error ())
++    {
++      g_warning ("Error getting fallback key: %s", olm_account_last_error (self->account));
++      return NULL;
++    }
++
++  object = cm_utils_string_to_json_object (buffer);
++  child = cm_utils_json_object_get_object (object, "curve25519");
++
++  if (!child || !json_object_get_size (child))
++    return NULL;
++
++  return json_object_ref (child);
++}
++
++/**
++ * cm_enc_create_fallback_key:
++ * @self: A #CmEnc
++ *
++ * Create a key the server can give to others when it has no one time keys
++ * left. The one before is kept for what's still on the way, see
++ * cm_enc_forget_old_fallback_key(). Nothing is done if there's one to
++ * upload already.
++ *
++ * Returns: %TRUE if there is a key to upload
++ */
++gboolean
++cm_enc_create_fallback_key (CmEnc *self)
++{
++  g_autoptr(JsonObject) key = NULL;
++  cm_gcry_t buffer = NULL;
++  size_t length, err;
++
++  g_return_val_if_fail (CM_IS_ENC (self), FALSE);
++
++  key = enc_get_unpublished_fallback_key (self);
++  if (key)
++    return TRUE;
++
++  length = olm_account_generate_fallback_key_random_length (self->account);
++  if (length)
++    buffer = gcry_random_bytes (length, GCRY_STRONG_RANDOM);
++  err = olm_account_generate_fallback_key (self->account, buffer, length);
++  gcry_free (buffer);
++
++  if (err == olm_error ())
++    {
++      g_warning ("Error creating fallback key: %s", olm_account_last_error (self->account));
++      return FALSE;
++    }
++
++  return TRUE;
++}
++
++/**
++ * cm_enc_forget_old_fallback_key:
++ * @self: A #CmEnc
++ *
++ * Forget the fallback key that was replaced by a newer one
++ */
++void
++cm_enc_forget_old_fallback_key (CmEnc *self)
++{
++  g_return_if_fail (CM_IS_ENC (self));
++
++  olm_account_forget_old_fallback_key (self->account);
++}
++
+ JsonObject *
+ cm_enc_get_one_time_keys (CmEnc *self)
+ {
+@@ -700,6 +803,35 @@ cm_enc_get_one_time_keys (CmEnc *self)
+   return json_node_dup_object (json_parser_get_root (parser));
+ }
+ 
++static JsonObject *
++enc_sign_keys (CmEnc      *self,
++               JsonObject *keys,
++               gboolean    fallback)
++{
++  g_autoptr(GList) members = NULL;
++  JsonObject *signed_keys;
++
++  signed_keys = json_object_new ();
++  members = json_object_get_members (keys);
++
++  for (GList *item = members; item; item = item->next)
++    {
++      g_autofree char *label = NULL;
++      JsonObject *child;
++
++      child = json_object_new ();
++      json_object_set_string_member (child, "key", json_object_get_string_member (keys, item->data));
++      if (fallback)
++        json_object_set_boolean_member (child, "fallback", TRUE);
++      cm_enc_sign_json_object (self, child);
++
++      label = g_strconcat ("signed_curve25519:", item->data, NULL);
++      json_object_set_object_member (signed_keys, label, child);
++    }
++
++  return signed_keys;
++}
++
+ /**
+  * cm_enc_get_one_time_keys_json:
+  * @self: A #CmEnc
+@@ -733,37 +865,24 @@ char *
+ cm_enc_get_one_time_keys_json (CmEnc *self)
+ {
+   g_autoptr(JsonObject) object = NULL;
++  g_autoptr(JsonObject) fallback = NULL;
+   g_autoptr(JsonObject) root = NULL;
+-  g_autoptr(GList) members = NULL;
+-  JsonObject *keys, *child, *obj;
+ 
+   g_return_val_if_fail (CM_IS_ENC (self), NULL);
+ 
+   object = cm_enc_get_one_time_keys (self);
++  fallback = enc_get_unpublished_fallback_key (self);
+ 
+-  if (!object)
++  if (!object && !fallback)
+     return NULL;
+ 
+-  keys = json_object_new ();
+-  obj = json_object_get_object_member (object, "curve25519");
+-  members = json_object_get_members (obj);
+-
+-  for (GList *item = members; item; item = item->next)
+-    {
+-      g_autofree char *label = NULL;
+-      const char *value;
+-
+-      child = json_object_new ();
+-      value = json_object_get_string_member (obj, item->data);
+-      json_object_set_string_member (child, "key", value);
+-      cm_enc_sign_json_object (self, child);
+-
+-      label = g_strconcat ("signed_curve25519:", item->data, NULL);
+-      json_object_set_object_member (keys, label, child);
+-    }
+-
+   root = json_object_new ();
+-  json_object_set_object_member (root, "one_time_keys", keys);
++  if (object)
++    json_object_set_object_member (root, "one_time_keys",
++                                   enc_sign_keys (self, json_object_get_object_member (object, "curve25519"), FALSE));
++  if (fallback)
++    json_object_set_object_member (root, "fallback_keys",
++                                   enc_sign_keys (self, fallback, TRUE));
+ 
+   return cm_utils_json_object_to_string (root, FALSE);
+ }
+@@ -909,12 +1028,119 @@ handle_m_room_key (CmEnc      *self,
+     return;
+ 
+   g_debug ("(%p) Create new in group olm session %p", self, session);
++  cm_olm_set_ed25519_key (session,
++                          cm_utils_json_object_get_string (cm_utils_json_object_get_object (root, "keys"),
++                                                           "ed25519"));
+   cm_olm_set_sender_details (session, room_id, sender);
+   cm_olm_set_account_details (session, self->user_id, self->device_id);
+   cm_olm_set_key (session, self->pickle_key);
+   cm_olm_set_db (session, self->cm_db);
+   cm_olm_save (session);
+   g_hash_table_insert (self->in_group_sessions, g_strdup (session_id), g_steal_pointer (&session));
++  g_signal_emit (self, signals[ROOM_KEY_ADDED], 0, room_id, session_id);
++}
++
++/**
++ * cm_enc_import_room_key:
++ * @self: A #CmEnc
++ * @room_id: The room the key is for
++ * @session_id: The ID of the session
++ * @version: The version of the backup @object is from
++ * @object: The decrypted `session_data`
++ *
++ * Use a room key from the backup. Nobody knows who put it there, so it
++ * never replaces a key we have, except if it's provably for the same
++ * session and can decrypt older messages.
++ *
++ * Returns: %TRUE if there are messages that can be decrypted now
++ */
++gboolean
++cm_enc_import_room_key (CmEnc      *self,
++                        const char *room_id,
++                        const char *session_id,
++                        const char *version,
++                        JsonObject *object)
++{
++  g_autoptr(CmOlm) session = NULL;
++  CmOlm *old_session;
++  const char *session_key, *sender_key;
++
++  g_return_val_if_fail (CM_IS_ENC (self), FALSE);
++  g_return_val_if_fail (room_id && *room_id, FALSE);
++  g_return_val_if_fail (session_id && *session_id, FALSE);
++  g_return_val_if_fail (version && *version, FALSE);
++
++  session_key = cm_utils_json_object_get_string (object, "session_key");
++  sender_key = cm_utils_json_object_get_string (object, "sender_key");
++
++  if (!session_key || !sender_key || !*sender_key ||
++      g_strcmp0 (cm_utils_json_object_get_string (object, "algorithm"), ALGORITHM_MEGOLM) != 0)
++    return FALSE;
++
++  session = cm_olm_in_group_import (session_key, sender_key, session_id);
++  if (!session)
++    return FALSE;
++
++  if (!cm_olm_check_session_id (session))
++    {
++      g_warning ("(%p) The backup has a key with the wrong session id", self);
++      return FALSE;
++    }
++
++  cm_olm_set_backup_version (session, version);
++  cm_olm_set_ed25519_key (session,
++                          cm_utils_json_object_get_string (cm_utils_json_object_get_object (object, "sender_claimed_keys"),
++                                                           "ed25519"));
++
++  old_session = enc_lookup_in_group_session (self, session_id, sender_key, room_id);
++  if (old_session)
++    {
++      if (cm_olm_get_first_known_index (old_session) <= cm_olm_get_first_known_index (session))
++        return FALSE;
++
++      if (g_strcmp0 (cm_olm_get_sender_key (old_session), sender_key) != 0 ||
++          !cm_olm_is_same_session (old_session, session))
++        {
++          g_warning ("(%p) The backup has another key for a known session", self);
++          return FALSE;
++        }
++
++      /* We know who the session is from */
++      cm_olm_set_backup_version (session, cm_olm_get_backup_version (old_session));
++      cm_olm_set_sender_details (session, room_id, cm_olm_get_sender_id (old_session));
++    }
++  else
++    {
++      cm_olm_set_sender_details (session, room_id, NULL);
++    }
++
++  cm_olm_set_account_details (session, self->user_id, self->device_id);
++  cm_olm_set_key (session, self->pickle_key);
++  cm_olm_set_db (session, self->cm_db);
++  /* There's nothing to save for our own ones, see cm_enc_set_room_group_key() */
++  if (g_strcmp0 (sender_key, self->curve_key) != 0 || !old_session)
++    cm_olm_save (session);
++  g_hash_table_insert (self->in_group_sessions, g_strdup (session_id), g_steal_pointer (&session));
++  g_signal_emit (self, signals[ROOM_KEY_ADDED], 0, room_id, session_id);
++
++  return TRUE;
++}
++
++/* Whether the last event of that session was decrypted with a key from the backup */
++gboolean
++cm_enc_is_session_from_backup (CmEnc      *self,
++                               const char *session_id)
++{
++  CmOlm *session;
++
++  g_return_val_if_fail (CM_IS_ENC (self), FALSE);
++
++  if (!session_id)
++    return FALSE;
++
++  session = g_hash_table_lookup (self->in_group_sessions, session_id);
++
++  return session && cm_olm_get_backup_version (session);
+ }
+ 
+ void
+@@ -1452,8 +1678,10 @@ cm_enc_set_room_group_key (CmEnc    *self,
+                        g_strdup (session_id), g_object_ref (out_session));
+   g_hash_table_insert (self->in_group_sessions,
+                        g_strdup (session_id), in_session);
++  /* The incoming session can be made from the outgoing one. Both have the same
++   * ID, so saving it would overwrite the outgoing one. */
+   cm_olm_save (out_session);
+-  cm_olm_save (in_session);
++  g_signal_emit (self, signals[ROOM_KEY_ADDED], 0, cm_room_get_id (room), session_id);
+ }
+ 
+ /**
+diff --git a/src/cm-enums.h b/src/cm-enums.h
+index 5bd01c4..e4df8d8 100644
+--- a/src/cm-enums.h
++++ b/src/cm-enums.h
+@@ -66,6 +66,21 @@ typedef enum {
+   CM_ERROR_BAD_PUSH_GATEWAY = -5,
+ } CmError;
+ 
++/**
++ * CmKeyBackupState:
++ * @CM_KEY_BACKUP_OFF: Not used
++ * @CM_KEY_BACKUP_ON: Keys are saved to and restored from the backup
++ * @CM_KEY_BACKUP_REPLACED: The backup was replaced or deleted. It's not used
++ *   until the user enters the new recovery key.
++ *
++ * The state of the backup of room keys on the server
++ */
++typedef enum {
++  CM_KEY_BACKUP_OFF,
++  CM_KEY_BACKUP_ON,
++  CM_KEY_BACKUP_REPLACED,
++} CmKeyBackupState;
++
+ typedef enum {
+   CM_STATUS_UNKNOWN,
+   CM_STATUS_JOIN,
+diff --git a/src/cm-olm-private.h b/src/cm-olm-private.h
+index ba4ec0a..668992c 100644
+--- a/src/cm-olm-private.h
++++ b/src/cm-olm-private.h
+@@ -43,6 +43,9 @@ CmOlm      *cm_olm_inbound_new         (gpointer        olm_account,
+ CmOlm      *cm_olm_in_group_new        (const char     *session_key,
+                                         const char     *sender_identity_key,
+                                         const char     *session_id);
++CmOlm      *cm_olm_in_group_import      (const char     *exported_key,
++                                         const char     *sender_identity_key,
++                                         const char     *session_id);
+ CmOlm      *cm_olm_in_group_new_from_out (CmOlm          *out_group,
+                                           const char     *sender_identity_key);
+ CmOlm      *cm_olm_out_group_new         (const char     *sender_identity_key);
+@@ -54,6 +57,16 @@ void        cm_olm_set_created_time    (CmOlm          *self,
+                                         gint64          created_time);
+ gboolean    cm_olm_check_session_id    (CmOlm          *self);
+ guint32     cm_olm_get_first_known_index (CmOlm        *self);
++char       *cm_olm_export              (CmOlm          *self,
++                                        guint32         index);
++gboolean    cm_olm_is_same_session     (CmOlm          *self,
++                                        CmOlm          *other);
++void        cm_olm_set_ed25519_key     (CmOlm          *self,
++                                        const char     *key);
++const char *cm_olm_get_ed25519_key     (CmOlm          *self);
++void        cm_olm_set_backup_version  (CmOlm          *self,
++                                        const char     *version);
++const char *cm_olm_get_backup_version  (CmOlm          *self);
+ GRefString *cm_olm_get_sender_id       (CmOlm          *self);
+ void        cm_olm_set_state           (CmOlm          *self,
+                                         CmOlmState      state);
+diff --git a/src/cm-olm.c b/src/cm-olm.c
+index 717fcbd..abd2a0c 100644
+--- a/src/cm-olm.c
++++ b/src/cm-olm.c
+@@ -41,6 +41,11 @@ struct _CmOlm
+   OlmOutboundGroupSession *out_gp_session;
+   OlmSession              *olm_session;
+ 
++  /* The fingerprint key the sender of a group session says to have */
++  char                    *ed_key;
++  /* Set if the key comes from the backup on the server */
++  char                    *backup_version;
++
+   gint64                   created_time;
+   CmSessionType            type;
+   CmOlmState               state;
+@@ -95,6 +100,8 @@ cm_olm_finalize (GObject *object)
+   CmOlm *self = (CmOlm *)object;
+ 
+   g_free (self->pickle_key);
++  g_free (self->backup_version);
++  g_free (self->ed_key);
+   g_free (self->curve_key);
+   g_clear_pointer (&self->sender_id, g_ref_string_release);
+   g_free (self->device_id);
+@@ -331,6 +338,43 @@ cm_olm_in_group_new (const char *session_key,
+   return self;
+ }
+ 
++/**
++ * cm_olm_in_group_import:
++ * @exported_key: A key from cm_olm_export()
++ *
++ * Like cm_olm_in_group_new(), but for exported keys. These aren't signed,
++ * so it's not known who they are from.
++ *
++ * Returns: (transfer full) (nullable): A #CmOlm
++ */
++CmOlm *
++cm_olm_in_group_import (const char *exported_key,
++                        const char *sender_identity_key,
++                        const char *session_id)
++{
++  CmOlm *self;
++  g_autofree OlmInboundGroupSession *session = NULL;
++
++  session = g_malloc (olm_inbound_group_session_size ());
++  olm_inbound_group_session (session);
++
++  if (olm_import_inbound_group_session (session, (gpointer)exported_key,
++                                        strlen (exported_key)) == olm_error ())
++    {
++      g_debug ("Error importing a group session: %s",
++               olm_inbound_group_session_last_error (session));
++      return NULL;
++    }
++
++  self = g_object_new (CM_TYPE_OLM, NULL);
++  self->in_gp_session = g_steal_pointer (&session);
++  self->curve_key = g_strdup (sender_identity_key);
++  self->session_id = g_strdup (session_id);
++  self->type = SESSION_MEGOLM_V1_IN;
++
++  return self;
++}
++
+ CmOlm *
+ cm_olm_in_group_new_from_out (CmOlm      *out_group,
+                               const char *sender_identity_key)
+@@ -473,6 +517,101 @@ cm_olm_get_first_known_index (CmOlm *self)
+   return olm_inbound_group_session_first_known_index (self->in_gp_session);
+ }
+ 
++/**
++ * cm_olm_export:
++ * @self: An incoming group session
++ * @index: The first message that shall be decryptable
++ *
++ * Returns: (nullable): The key, free with cm_utils_free_buffer()
++ */
++char *
++cm_olm_export (CmOlm   *self,
++               guint32  index)
++{
++  size_t length;
++  char *key;
++
++  g_return_val_if_fail (CM_IS_OLM (self), NULL);
++  g_return_val_if_fail (self->in_gp_session, NULL);
++
++  length = olm_export_inbound_group_session_length (self->in_gp_session);
++  key = g_malloc0 (length + 1);
++  if (olm_export_inbound_group_session (self->in_gp_session, (gpointer)key, length, index) == olm_error ())
++    {
++      g_debug ("Error exporting a group session: %s",
++               olm_inbound_group_session_last_error (self->in_gp_session));
++      g_clear_pointer (&key, g_free);
++    }
++
++  return key;
++}
++
++/**
++ * cm_olm_is_same_session:
++ *
++ * Check if @self and @other have the same keys from the first message on
++ * that both can decrypt. It's not enough to compare the session IDs: anybody
++ * can make up keys for an ID when they aren't signed.
++ */
++gboolean
++cm_olm_is_same_session (CmOlm *self,
++                        CmOlm *other)
++{
++  char *key, *other_key;
++  guint32 index;
++  gboolean same;
++
++  g_return_val_if_fail (CM_IS_OLM (self), FALSE);
++  g_return_val_if_fail (CM_IS_OLM (other), FALSE);
++
++  index = MAX (cm_olm_get_first_known_index (self), cm_olm_get_first_known_index (other));
++  key = cm_olm_export (self, index);
++  other_key = cm_olm_export (other, index);
++  same = key && g_strcmp0 (key, other_key) == 0;
++
++  cm_utils_free_buffer (key);
++  cm_utils_free_buffer (other_key);
++
++  return same;
++}
++
++void
++cm_olm_set_ed25519_key (CmOlm      *self,
++                        const char *key)
++{
++  g_return_if_fail (CM_IS_OLM (self));
++
++  g_free (self->ed_key);
++  self->ed_key = g_strdup (key);
++}
++
++const char *
++cm_olm_get_ed25519_key (CmOlm *self)
++{
++  g_return_val_if_fail (CM_IS_OLM (self), NULL);
++
++  return self->ed_key;
++}
++
++void
++cm_olm_set_backup_version (CmOlm      *self,
++                           const char *version)
++{
++  g_return_if_fail (CM_IS_OLM (self));
++
++  g_free (self->backup_version);
++  self->backup_version = g_strdup (version);
++}
++
++/* NULL if the session doesn't come from a backup */
++const char *
++cm_olm_get_backup_version (CmOlm *self)
++{
++  g_return_val_if_fail (CM_IS_OLM (self), NULL);
++
++  return self->backup_version;
++}
++
+ GRefString *
+ cm_olm_get_sender_id (CmOlm *self)
+ {
+@@ -529,11 +668,14 @@ cm_olm_set_sender_details (CmOlm      *self,
+                            GRefString *sender_id)
+ {
+   g_return_if_fail (CM_IS_OLM (self));
+-  g_return_if_fail (sender_id && *sender_id == '@');
++  g_return_if_fail (!sender_id || *sender_id == '@');
+   g_return_if_fail (!self->sender_id);
+ 
++  g_free (self->room_id);
+   self->room_id = g_strdup (room_id);
+-  self->sender_id = g_ref_string_acquire (sender_id);
++  /* It's not known for keys from the backup */
++  if (sender_id)
++    self->sender_id = g_ref_string_acquire (sender_id);
+ }
+ 
+ void
+diff --git a/src/cm-room-private.h b/src/cm-room-private.h
+index 426d6f1..e57797d 100644
+--- a/src/cm-room-private.h
++++ b/src/cm-room-private.h
+@@ -36,6 +36,8 @@ JsonObject   *cm_room_decrypt                      (CmRoom              *self,
+ void          cm_room_add_events                   (CmRoom              *self,
+                                                     GPtrArray           *events,
+                                                     gboolean             append);
++void          cm_room_retry_decrypt                (CmRoom              *self,
++                                                    const char          *session_id);
+ void          cm_room_user_changed                 (CmRoom              *self,
+                                                     GPtrArray           *changed_users);
+ const char   *cm_room_get_prev_batch               (CmRoom              *self);
+diff --git a/src/cm-room.c b/src/cm-room.c
+index a5f0dc2..ec49d06 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -1492,6 +1492,16 @@ cm_room_add_events (CmRoom    *self,
+   cm_room_event_list_add_events (self->room_event, events, append);
+ }
+ 
++/* Try again to decrypt events, only those of @session_id if it's set */
++void
++cm_room_retry_decrypt (CmRoom     *self,
++                       const char *session_id)
++{
++  g_return_if_fail (CM_IS_ROOM (self));
++
++  cm_room_event_list_retry_decrypt (self->room_event, session_id);
++}
++
+ GPtrArray *
+ cm_room_set_data (CmRoom     *self,
+                   JsonObject *object)
+@@ -3159,6 +3169,7 @@ room_get_past_db_events_cb (GObject      *object,
+     {
+       g_debug ("(%p) Loaded %u db events", self, events->len);
+ 
++      cm_room_event_list_decrypt_events (self->room_event, events);
+       cm_room_add_events (self, events, FALSE);
+       g_task_return_boolean (task, TRUE);
+     }
+diff --git a/src/cm-secret-store.c b/src/cm-secret-store.c
+index 7f94ae6..fa8e51a 100644
+--- a/src/cm-secret-store.c
++++ b/src/cm-secret-store.c
+@@ -18,6 +18,8 @@
+ #include "cm-matrix-private.h"
+ #include "cm-utils-private.h"
+ #include "cm-secret-store-private.h"
++#include "cm-backup-private.h"
++#include "cm-client-private.h"
+ 
+ #define PROTOCOL_MATRIX_STR  "matrix"
+ 
+@@ -198,7 +200,8 @@ cm_secret_store_save_async (CmSecretStore       *self,
+   const SecretSchema *schema;
+   g_autofree char *label = NULL;
+   const char *server, *old_pass, *username, *device_id;
+-  char *password = NULL, *token = NULL, *key = NULL;
++  char *password = NULL, *token = NULL, *key = NULL, *backup_key = NULL;
++  g_autofree char *backup_version = NULL;
+   CmAccount *account;
+   char *credentials;
+ 
+@@ -214,6 +217,10 @@ cm_secret_store_save_async (CmSecretStore       *self,
+   if (pickle_key && *pickle_key)
+     key = g_strescape (pickle_key, NULL);
+ 
++  backup_key = cm_backup_get_key (cm_client_get_backup (client));
++  if (backup_key && cm_backup_get_version (cm_client_get_backup (client)))
++    backup_version = g_strescape (cm_backup_get_version (cm_client_get_backup (client)), NULL);
++
+   account = cm_client_get_account (client);
+   device_id = cm_client_get_device_id (client);
+   username = cm_account_get_login_id (account);
+@@ -237,11 +244,14 @@ cm_secret_store_save_async (CmSecretStore       *self,
+   /* XXX: We use a dumb string search, so don't change the order or spacing of the format string */
+   credentials = g_strdup_printf ("{\"username\": \"%s\",  \"password\": \"%s\","
+                                  "\"access-token\": \"%s\", "
+-                                 "\"pickle-key\": \"%s\", \"device-id\": \"%s\", \"enabled\": \"%s\"}",
++                                 "\"pickle-key\": \"%s\", \"device-id\": \"%s\", \"enabled\": \"%s\", "
++                                 "\"backup-key\": \"%s\", \"backup-version\": \"%s\"}",
+                                  cm_client_get_user_id (client) ?: "",
+                                  password ? password : "", token ? token : "",
+                                  key ? key : "", device_id,
+-                                 cm_client_get_enabled (client) ? "true" : "false");
++                                 cm_client_get_enabled (client) ? "true" : "false",
++                                 backup_key ? backup_key : "",
++                                 backup_version ? backup_version : "");
+   schema = secret_store_get_schema ();
+   server = cm_client_get_homeserver (client);
+ 
+@@ -270,6 +280,7 @@ cm_secret_store_save_async (CmSecretStore       *self,
+   cm_utils_free_buffer (password);
+   cm_utils_free_buffer (token);
+   cm_utils_free_buffer (key);
++  cm_utils_free_buffer (backup_key);
+ }
+ 
+ gboolean
+diff --git a/src/cm-types.h b/src/cm-types.h
+index 978ed56..eb2c9e7 100644
+--- a/src/cm-types.h
++++ b/src/cm-types.h
+@@ -30,6 +30,7 @@ typedef struct _CmVerificationEvent CmVerificationEvent;
+ 
+ /* Private types */
+ #ifdef CMATRIX_COMPILATION
++typedef struct _CmBackup            CmBackup;
+ typedef struct _CmDb                CmDb;
+ typedef struct _CmOlm               CmOlm;
+ typedef struct _CmUserList          CmUserList;
+diff --git a/src/events/cm-event-private.h b/src/events/cm-event-private.h
+index bccc206..8b74def 100644
+--- a/src/events/cm-event-private.h
++++ b/src/events/cm-event-private.h
+@@ -55,6 +55,8 @@ void          cm_event_set_sender         (CmEvent      *self,
+                                            CmUser       *sender);
+ const char   *cm_event_get_sender_device_id (CmEvent    *self);
+ gboolean      cm_event_has_encrypted_content (CmEvent       *self);
++void          cm_event_set_key_from_backup (CmEvent         *self,
++                                            gboolean         from_backup);
+ gboolean      cm_event_is_decrypted          (CmEvent       *self);
+ 
+ char         *cm_event_get_json_str       (CmEvent      *self,
+diff --git a/src/events/cm-event.c b/src/events/cm-event.c
+index 6b6a277..7865efd 100644
+--- a/src/events/cm-event.c
++++ b/src/events/cm-event.c
+@@ -36,6 +36,7 @@ typedef struct
+   CmEventType    event_type;
+   CmEventState   event_state;
+   gboolean       redacted;
++  gboolean       key_from_backup;
+ } CmEventPrivate;
+ 
+ G_DEFINE_TYPE_WITH_PRIVATE (CmEvent, cm_event, G_TYPE_OBJECT)
+@@ -644,6 +645,35 @@ cm_event_is_decrypted (CmEvent *self)
+   return !!priv->json;
+ }
+ 
++void
++cm_event_set_key_from_backup (CmEvent  *self,
++                              gboolean  from_backup)
++{
++  CmEventPrivate *priv = cm_event_get_instance_private (self);
++
++  g_return_if_fail (CM_IS_EVENT (self));
++
++  priv->key_from_backup = !!from_backup;
++}
++
++/**
++ * cm_event_is_key_from_backup:
++ * @self: A #CmEvent
++ *
++ * Get whether the event was decrypted with a key from the backup on the
++ * server. Other than for those we got from the sender there's no proof who
++ * made these.
++ */
++gboolean
++cm_event_is_key_from_backup (CmEvent *self)
++{
++  CmEventPrivate *priv = cm_event_get_instance_private (self);
++
++  g_return_val_if_fail (CM_IS_EVENT (self), FALSE);
++
++  return priv->key_from_backup;
++}
++
+ /**
+  * cm_event_get_time_stamp:
+  * @self: A #CmEvent
+diff --git a/src/events/cm-event.h b/src/events/cm-event.h
+index 2207e0a..ca9a94b 100644
+--- a/src/events/cm-event.h
++++ b/src/events/cm-event.h
+@@ -43,6 +43,7 @@ CmUser       *cm_event_get_sender        (CmEvent      *self);
+ CmEventType   cm_event_get_m_type        (CmEvent      *self);
+ CmEventState  cm_event_get_state         (CmEvent      *self);
+ gint64        cm_event_get_time_stamp    (CmEvent      *self);
++gboolean      cm_event_is_key_from_backup  (CmEvent             *self);
+ gboolean      cm_event_is_encrypted      (CmEvent      *self);
+ gboolean      cm_event_is_redacted       (CmEvent      *self);
+ 
+diff --git a/src/events/cm-room-event-list-private.h b/src/events/cm-room-event-list-private.h
+index 8a49d47..98fea2f 100644
+--- a/src/events/cm-room-event-list-private.h
++++ b/src/events/cm-room-event-list-private.h
+@@ -43,5 +43,9 @@ void             cm_room_event_list_parse_events     (CmRoomEventList *self,
+                                                       JsonObject      *root,
+                                                       GPtrArray       *events,
+                                                       gboolean         past);
++void             cm_room_event_list_decrypt_events   (CmRoomEventList *self,
++                                                      GPtrArray       *events);
++void             cm_room_event_list_retry_decrypt    (CmRoomEventList *self,
++                                                      const char      *session_id);
+ 
+ G_END_DECLS
+diff --git a/src/events/cm-room-event-list.c b/src/events/cm-room-event-list.c
+index 8c7490e..bf399dd 100644
+--- a/src/events/cm-room-event-list.c
++++ b/src/events/cm-room-event-list.c
+@@ -603,15 +603,18 @@ cm_room_event_list_set_local_json (CmRoomEventList *self,
+ 
+ static JsonObject *
+ event_list_decrypt (CmRoomEventList *self,
+-                    JsonObject      *root)
++                    JsonObject      *root,
++                    gboolean        *from_backup)
+ {
+-  char *plain_text = NULL;
++  g_autofree char *plain_text = NULL;
++  const char *session_id;
+   JsonObject *content;
+   CmClient *client;
+   CmEnc *enc;
+ 
+   g_assert (CM_IS_ROOM_EVENT_LIST (self));
+ 
++  *from_backup = FALSE;
+   client = cm_room_get_client (self->room);
+   enc = cm_client_get_enc (client);
+ 
+@@ -619,13 +622,138 @@ event_list_decrypt (CmRoomEventList *self,
+     return NULL;
+ 
+   content = cm_utils_json_object_get_object (root, "content");
++  session_id = cm_utils_json_object_get_string (content, "session_id");
+   plain_text = cm_enc_handle_join_room_encrypted (enc, self->room,
+                                                   cm_utils_json_object_get_string (root, "sender"),
+                                                   content);
+ 
++  if (plain_text)
++    *from_backup = cm_enc_is_session_from_backup (enc, session_id);
++  else if (session_id && *session_id &&
++           cm_utils_json_object_get_string (content, "ciphertext"))
++    cm_client_request_room_key (client, cm_room_get_id (self->room), session_id);
++
+   return cm_utils_string_to_json_object (plain_text);
+ }
+ 
++/* Returns: (transfer full) (nullable): The decrypted event to use for @event */
++static CmEvent *
++event_list_decrypt_event (CmRoomEventList *self,
++                          CmEvent         *event,
++                          const char      *session_id)
++{
++  g_autoptr(JsonObject) encrypted = NULL;
++  g_autoptr(JsonObject) decrypted = NULL;
++  JsonObject *content;
++  CmEvent *new_event;
++  gboolean from_backup;
++
++  if (!cm_event_is_encrypted (event) || cm_event_is_decrypted (event) ||
++      !cm_event_has_encrypted_content (event) || cm_event_is_redacted (event))
++    return NULL;
++
++  encrypted = cm_event_get_encrypted_json (event);
++  content = cm_utils_json_object_get_object (encrypted, "content");
++  if (session_id &&
++      g_strcmp0 (cm_utils_json_object_get_string (content, "session_id"), session_id) != 0)
++    return NULL;
++
++  decrypted = event_list_decrypt (self, encrypted, &from_backup);
++  if (!decrypted)
++    return NULL;
++
++  new_event = CM_EVENT (cm_room_event_new_from_json (self->room, decrypted, encrypted));
++  cm_event_set_key_from_backup (new_event, from_backup);
++  cm_event_set_state (new_event, cm_event_get_state (event));
++  cm_event_set_sender (new_event, cm_event_get_sender (event));
++
++  return new_event;
++}
++
++/**
++ * cm_room_event_list_decrypt_events:
++ * @events: (element-type CmEvent): Events that aren't in the list yet
++ *
++ * Try to decrypt what couldn't be when @events were saved
++ */
++void
++cm_room_event_list_decrypt_events (CmRoomEventList *self,
++                                   GPtrArray       *events)
++{
++  g_autoptr(GPtrArray) changed = NULL;
++
++  g_return_if_fail (CM_IS_ROOM_EVENT_LIST (self));
++  g_return_if_fail (events);
++
++  changed = g_ptr_array_new_with_free_func (g_object_unref);
++  for (guint i = 0; i < events->len; i++)
++    {
++      CmEvent *event = events->pdata[i];
++      CmEvent *new_event = event_list_decrypt_event (self, event, NULL);
++
++      if (!new_event)
++        continue;
++
++      events->pdata[i] = new_event;
++      g_object_unref (event);
++      g_ptr_array_add (changed, g_object_ref (new_event));
++    }
++
++  cm_db_update_decrypted_events (cm_client_get_db (cm_room_get_client (self->room)),
++                                 self->room, changed);
++}
++
++/**
++ * cm_room_event_list_retry_decrypt:
++ * @session_id: (nullable): Only try events of that session
++ *
++ * Try again to decrypt events, e.g. after their key arrived
++ */
++void
++cm_room_event_list_retry_decrypt (CmRoomEventList *self,
++                                  const char      *session_id)
++{
++  g_autoptr(GPtrArray) events = NULL;
++  g_autoptr(GPtrArray) changed = NULL;
++  GListModel *model;
++
++  g_return_if_fail (CM_IS_ROOM_EVENT_LIST (self));
++
++  model = G_LIST_MODEL (self->events_list);
++  events = g_ptr_array_new_with_free_func (g_object_unref);
++  for (guint i = 0; i < g_list_model_get_n_items (model); i++)
++    {
++      g_autoptr(CmEvent) event = g_list_model_get_item (model, i);
++
++      if (cm_event_is_encrypted (event) && !cm_event_is_decrypted (event))
++        g_ptr_array_add (events, g_steal_pointer (&event));
++    }
++
++  changed = g_ptr_array_new_with_free_func (g_object_unref);
++  for (guint i = 0; i < events->len; i++)
++    {
++      g_autoptr(CmEvent) new_event = NULL;
++      guint position;
++
++      new_event = event_list_decrypt_event (self, events->pdata[i], session_id);
++
++      /* The list may have changed while waiting for the database */
++      if (!new_event || !g_list_store_find (self->events_list, events->pdata[i], &position))
++        continue;
++
++      g_list_store_splice (self->events_list, position, 1, (gpointer *)&new_event, 1);
++      g_ptr_array_add (changed, g_steal_pointer (&new_event));
++    }
++
++  if (!changed->len)
++    return;
++
++  g_debug ("(%p) Decrypted %u more events", self->room, changed->len);
++  event_list_apply_edits (self, changed);
++  cm_db_update_decrypted_events (cm_client_get_db (cm_room_get_client (self->room)),
++                                 self->room, changed);
++}
++
+ void
+ cm_room_event_list_parse_events (CmRoomEventList *self,
+                                  JsonObject      *root,
+@@ -666,14 +794,14 @@ cm_room_event_list_parse_events (CmRoomEventList *self,
+       CmUser *user;
+       const char *value;
+       CmEventType type;
+-      gboolean encrypted = FALSE;
++      gboolean encrypted = FALSE, from_backup = FALSE;
+ 
+       child = json_array_get_object_element (array, i);
+ 
+       if (g_strcmp0 (cm_utils_json_object_get_string (child, "type"),
+                      "m.room.encrypted") == 0)
+         {
+-          decrypted = event_list_decrypt (self, child);
++          decrypted = event_list_decrypt (self, child, &from_backup);
+           encrypted = TRUE;
+         }
+ 
+@@ -684,6 +812,7 @@ cm_room_event_list_parse_events (CmRoomEventList *self,
+           g_debug ("no event created from json");
+           continue;
+         }
++      cm_event_set_key_from_backup (event, from_backup);
+ 
+       value = cm_event_get_sender_id (event);
+       user = cm_room_find_user (self->room, cm_event_get_sender_id (event), TRUE);
+diff --git a/src/meson.build b/src/meson.build
+index 02f9c69..5c42f1d 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -1,4 +1,6 @@
+ libcmatrix_sources = [
++  'cm-backup.c',
++  'cm-backup-crypto.c',
+   'cm-client.c',
+   'cm-common.c',
+   'cm-db.c',
+diff --git a/tests/backup-crypto.c b/tests/backup-crypto.c
+new file mode 100644
+index 0000000..8f7a5ce
+--- /dev/null
++++ b/tests/backup-crypto.c
+@@ -0,0 +1,179 @@
++/* backup-crypto.c
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#undef NDEBUG
++#undef G_DISABLE_ASSERT
++
++#include <gcrypt.h>
++#include <glib.h>
++#include <string.h>
++
++#include "cm-backup-crypto-private.h"
++#include "cm-utils-private.h"
++
++/* The values were made with an independent implementation */
++#define RECOVERY_KEY "EsT7 kcUk YYpZ 5tri D2ct UNqk xV7d dpN6 yWUz d5Bu nNMQ Twb6"
++#define BACKUP_KEY   "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM="
++#define PUBLIC_KEY   "fZwkMWU5glwYluV/KBl3Rnk85gy+461H2p0HuF+lXio"
++
++static JsonObject *
++parse (const char *json)
++{
++  JsonObject *object = cm_utils_string_to_json_object (json);
++
++  g_assert_nonnull (object);
++  return object;
++}
++
++static void
++test_recovery_key (void)
++{
++  /* From the tests of matrix-js-sdk */
++  static const guint8 expected[CM_BACKUP_KEY_SIZE] = {
++    0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d, 0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2, 0x66, 0x45,
++    0xdf, 0x4c, 0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a, 0xb1, 0x77, 0xfb, 0xa5, 0x1d, 0xb9, 0x2c, 0x2a
++  };
++  const char *valid = "EsTc LW2K PGiF wKEA 3As5 g5c4 BXwk qeeJ ZJV8 Q9fu gUMN UE4d";
++  const char *invalid[] = {
++    "", "   ", "EsTc",
++    /* A typo, a digit that doesn't exist, too short, too long */
++    "EsTc LW2K PGiF wKEA 3As5 g5c4 BXwk qeeJ ZJV8 Q9fu gUMN UE4e",
++    "EsTc LW2K PGiF wKEA 3As5 g5c4 BXwk qeeJ ZJV8 Q9fu gUMN UE40",
++    "EsTc LW2K PGiF wKEA 3As5 g5c4 BXwk qeeJ ZJV8 Q9fu gUMN UE4",
++    "EsTc LW2K PGiF wKEA 3As5 g5c4 BXwk qeeJ ZJV8 Q9fu gUMN UE4d d",
++    "correct horse battery staple", "ünicode",
++  };
++  g_autofree char *no_spaces = NULL;
++  guint8 *key;
++
++  key = cm_backup_decode_recovery_key (valid);
++  g_assert_nonnull (key);
++  g_assert_cmpmem (key, CM_BACKUP_KEY_SIZE, expected, sizeof expected);
++  gcry_free (key);
++
++  no_spaces = g_strdup_printf ("\n%s ", "EsTcLW2KPGiFwKEA3As5g5c4BXwkqeeJZJV8Q9fugUMNUE4d");
++  key = cm_backup_decode_recovery_key (no_spaces);
++  g_assert_nonnull (key);
++  g_assert_cmpmem (key, CM_BACKUP_KEY_SIZE, expected, sizeof expected);
++  gcry_free (key);
++
++  for (guint i = 0; i < G_N_ELEMENTS (invalid); i++)
++    g_assert_null (cm_backup_decode_recovery_key (invalid[i]));
++}
++
++static void
++test_secret_storage (void)
++{
++  g_autoptr(JsonObject) description = NULL, secret = NULL, tampered = NULL;
++  guint8 *key, *from_passphrase, *wrong;
++  char *plain;
++
++  description = parse ("{\"algorithm\":\"m.secret_storage.v1.aes-hmac-sha2\","
++                       "\"iv\":\"AAECAwQFBgcICQoLDA0ODw\","
++                       "\"mac\":\"oCoOuiCVEZq+TV/uRI8X5tJvd3V1arG5/0ibTLnerBc\"}");
++  secret = parse ("{\"iv\":\"EBESExQVFhcYGRobHB0eHw\","
++                  "\"ciphertext\":\"NDBbW6MOhVYsE5eAVaawmKNtWquHNnISC0VoL56mKKQhcGQPvQ1TRlMh93o\","
++                  "\"mac\":\"sFnWlesW82Uxuu/bBto+aNjyyLHMnm0F0gYlK593cJo\"}");
++  tampered = parse ("{\"iv\":\"EBESExQVFhcYGRobHB0eHw\","
++                    "\"ciphertext\":\"ODBbW6MOhVYsE5eAVaawmKNtWquHNnISC0VoL56mKKQhcGQPvQ1TRlMh93o\","
++                    "\"mac\":\"sFnWlesW82Uxuu/bBto+aNjyyLHMnm0F0gYlK593cJo\"}");
++
++  key = cm_backup_decode_recovery_key (RECOVERY_KEY);
++  g_assert_nonnull (key);
++  from_passphrase = cm_backup_key_from_passphrase ("correct horse", "Xyz123saltsalt", 2000);
++  g_assert_nonnull (from_passphrase);
++  g_assert_cmpmem (key, CM_BACKUP_KEY_SIZE, from_passphrase, CM_BACKUP_KEY_SIZE);
++  wrong = cm_backup_key_from_passphrase ("wrong horse", "Xyz123saltsalt", 2000);
++  g_assert_nonnull (wrong);
++
++  g_assert_null (cm_backup_key_from_passphrase ("", "salt", 2000));
++  g_assert_null (cm_backup_key_from_passphrase ("a", NULL, 2000));
++  g_assert_null (cm_backup_key_from_passphrase ("a", "salt", 0));
++  g_assert_null (cm_backup_key_from_passphrase ("a", "salt", G_MAXINT64));
++
++  g_assert_true (cm_backup_check_storage_key (key, description));
++  g_assert_false (cm_backup_check_storage_key (wrong, description));
++  g_assert_false (cm_backup_check_storage_key (key, secret));
++  g_assert_false (cm_backup_check_storage_key (key, NULL));
++
++  plain = cm_backup_decrypt_secret (key, "m.megolm_backup.v1", secret);
++  g_assert_cmpstr (plain, ==, BACKUP_KEY);
++  cm_utils_free_buffer (plain);
++
++  g_assert_null (cm_backup_decrypt_secret (wrong, "m.megolm_backup.v1", secret));
++  g_assert_null (cm_backup_decrypt_secret (key, "m.cross_signing.master", secret));
++  g_assert_null (cm_backup_decrypt_secret (key, "m.megolm_backup.v1", tampered));
++  g_assert_null (cm_backup_decrypt_secret (key, "m.megolm_backup.v1", description));
++  g_assert_null (cm_backup_decrypt_secret (key, "m.megolm_backup.v1", NULL));
++
++  gcry_free (key);
++  gcry_free (from_passphrase);
++  gcry_free (wrong);
++}
++
++static void
++test_sessions (void)
++{
++  g_autoptr(JsonObject) data = NULL, encrypted = NULL, again = NULL;
++  g_autofree char *public_key = NULL;
++  guint8 *key, *wrong;
++  char *plain;
++
++  key = cm_backup_key_from_string (BACKUP_KEY);
++  g_assert_nonnull (key);
++  g_assert_null (cm_backup_key_from_string ("YWJj"));
++  g_assert_null (cm_backup_key_from_string (""));
++  g_assert_null (cm_backup_key_from_string (NULL));
++
++  plain = cm_backup_key_to_string (key);
++  g_assert_cmpstr (plain, ==, BACKUP_KEY);
++  cm_utils_free_buffer (plain);
++
++  public_key = cm_backup_get_public_key (key);
++  g_assert_cmpstr (public_key, ==, PUBLIC_KEY);
++
++  data = parse ("{\"ciphertext\":\"vVn+jdYUNkF+HKSP5tT2vz0tFLIf7dWZwhTgnytxqzk\","
++                "\"mac\":\"jkjtKZmOa3U\","
++                "\"ephemeral\":\"B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw\"}");
++  plain = cm_backup_decrypt (key, data);
++  g_assert_cmpstr (plain, ==, "{\"hello\":\"world\"}");
++  cm_utils_free_buffer (plain);
++
++  encrypted = cm_backup_encrypt (public_key, "{\"a\":1}");
++  again = cm_backup_encrypt (public_key, "{\"a\":1}");
++  g_assert_nonnull (encrypted);
++  g_assert_cmpstr (json_object_get_string_member (encrypted, "ciphertext"), !=,
++                   json_object_get_string_member (again, "ciphertext"));
++  plain = cm_backup_decrypt (key, encrypted);
++  g_assert_cmpstr (plain, ==, "{\"a\":1}");
++  cm_utils_free_buffer (plain);
++
++  wrong = cm_backup_decode_recovery_key (RECOVERY_KEY);
++  g_assert_null (cm_backup_decrypt (wrong, encrypted));
++  json_object_set_string_member (encrypted, "ciphertext", "AAAA");
++  g_assert_null (cm_backup_decrypt (key, encrypted));
++  g_assert_null (cm_backup_decrypt (key, NULL));
++  g_assert_null (cm_backup_encrypt ("tooshort", "{}"));
++
++  gcry_free (key);
++  gcry_free (wrong);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  g_test_init (&argc, &argv, NULL);
++
++  g_assert_true (gcry_check_version (NULL));
++  gcry_control (GCRYCTL_INIT_SECMEM, 32768, 0);
++  gcry_control (GCRYCTL_INITIALIZATION_FINISHED, 0);
++
++  g_test_add_func ("/backup-crypto/recovery-key", test_recovery_key);
++  g_test_add_func ("/backup-crypto/secret-storage", test_secret_storage);
++  g_test_add_func ("/backup-crypto/sessions", test_sessions);
++
++  return g_test_run ();
++}
+diff --git a/tests/enc-chat.c b/tests/enc-chat.c
+index 0f0a96b..11e2057 100644
+--- a/tests/enc-chat.c
++++ b/tests/enc-chat.c
+@@ -152,6 +152,123 @@ test_enc_chat_new (void)
+   g_assert_finalize_object (matrix);
+ }
+ 
++static CmEnc *
++new_enc (const char *user,
++         const char *device)
++{
++  g_autoptr(GRefString) matrix_id = g_ref_string_new_intern (user);
++  CmEnc *enc;
++
++  enc = cm_enc_new (NULL, NULL, NULL);
++  cm_enc_set_details (enc, matrix_id, device);
++
++  return enc;
++}
++
++static void
++test_enc_chat_fallback_key (void)
++{
++  g_autoptr(CmEnc) enc = new_enc ("@alice:example.org", "SYNAPSE");
++  g_autofree char *first = NULL, *again = NULL, *second = NULL;
++  g_autoptr(JsonObject) root = NULL;
++  g_autoptr(GList) members = NULL;
++  JsonObject *key;
++
++  g_assert_null (cm_enc_get_one_time_keys_json (enc));
++
++  g_assert_true (cm_enc_create_fallback_key (enc));
++  first = cm_enc_get_one_time_keys_json (enc);
++  g_assert_nonnull (first);
++
++  root = cm_utils_string_to_json_object (first);
++  g_assert_false (json_object_has_member (root, "one_time_keys"));
++  key = json_object_get_object_member (root, "fallback_keys");
++  g_assert_cmpint (json_object_get_size (key), ==, 1);
++  members = json_object_get_values (key);
++  key = json_node_get_object (members->data);
++  g_assert_true (json_object_get_boolean_member (key, "fallback"));
++  g_assert_true (cm_enc_verify (enc, key, "@alice:example.org", "SYNAPSE",
++                                cm_enc_get_ed25519_key (enc)));
++
++  /* The same until it's uploaded */
++  g_assert_true (cm_enc_create_fallback_key (enc));
++  again = cm_enc_get_one_time_keys_json (enc);
++  g_assert_cmpstr (first, ==, again);
++
++  cm_enc_publish_one_time_keys (enc);
++  g_assert_null (cm_enc_get_one_time_keys_json (enc));
++
++  g_assert_true (cm_enc_create_fallback_key (enc));
++  second = cm_enc_get_one_time_keys_json (enc);
++  g_assert_nonnull (second);
++  g_assert_cmpstr (first, !=, second);
++  cm_enc_publish_one_time_keys (enc);
++  cm_enc_forget_old_fallback_key (enc);
++}
++
++/* An exported key: the version, the index, the ratchet and the public key */
++#define EXPORT_INDEX   1
++#define EXPORT_RATCHET 5
++
++static void
++test_enc_chat_import (void)
++{
++  g_autoptr(CmOlm) out = NULL, full = NULL, late = NULL, forged = NULL, other_out = NULL, other = NULL;
++  g_autofree char *encrypted = NULL, *plain = NULL, *plain_late = NULL;
++  g_autofree guchar *bytes = NULL;
++  g_autofree char *forged_key = NULL;
++  const char *id;
++  char *key, *late_key;
++  gsize length;
++
++  out = cm_olm_out_group_new ("sender");
++  id = cm_olm_get_session_id (out);
++  full = cm_olm_in_group_new (cm_olm_get_session_key (out), "sender", id);
++  encrypted = cm_olm_encrypt (out, "first message");
++
++  g_assert_cmpint (cm_olm_get_first_known_index (full), ==, 0);
++  key = cm_olm_export (full, 0);
++  late_key = cm_olm_export (full, 3);
++  g_assert_nonnull (key);
++  g_assert_nonnull (late_key);
++
++  late = cm_olm_in_group_import (late_key, "sender", id);
++  g_assert_nonnull (late);
++  g_assert_true (cm_olm_check_session_id (late));
++  g_assert_cmpint (cm_olm_get_first_known_index (late), ==, 3);
++  g_test_expect_message ("cm-olm", G_LOG_LEVEL_WARNING, "*UNKNOWN_MESSAGE_INDEX*");
++  plain_late = cm_olm_decrypt (late, 0, encrypted);
++  g_test_assert_expected_messages ();
++  g_assert_null (plain_late);
++
++  /* The same session with more messages */
++  g_assert_true (cm_olm_is_same_session (late, full));
++  g_assert_true (cm_olm_is_same_session (full, late));
++  plain = cm_olm_decrypt (full, 0, encrypted);
++  g_assert_cmpstr (plain, ==, "first message");
++
++  /* Somebody made up keys for the ID of that session */
++  bytes = g_base64_decode (key, &length);
++  g_assert_cmpint (bytes[EXPORT_INDEX], ==, 0);
++  bytes[EXPORT_RATCHET] ^= 1;
++  forged_key = g_base64_encode (bytes, length);
++  forged = cm_olm_in_group_import (forged_key, "sender", id);
++  g_assert_nonnull (forged);
++  g_assert_true (cm_olm_check_session_id (forged));
++  g_assert_false (cm_olm_is_same_session (late, forged));
++
++  /* A key of another session */
++  other_out = cm_olm_out_group_new ("sender");
++  other = cm_olm_in_group_new (cm_olm_get_session_key (other_out), "sender", id);
++  g_assert_false (cm_olm_check_session_id (other));
++  g_assert_false (cm_olm_is_same_session (late, other));
++
++  g_assert_null (cm_olm_in_group_import ("nonsense", "sender", id));
++
++  cm_utils_free_buffer (key);
++  cm_utils_free_buffer (late_key);
++}
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -166,6 +283,8 @@ main (int   argc,
+                           "org.example.CMatrix",
+                           FALSE);
+   g_test_add_func ("/enc-chat/new", test_enc_chat_new);
++  g_test_add_func ("/enc-chat/fallback-key", test_enc_chat_fallback_key);
++  g_test_add_func ("/enc-chat/import", test_enc_chat_import);
+ 
+   return g_test_run ();
+ }
+diff --git a/tests/meson.build b/tests/meson.build
+index a7eca33..e4122c8 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -18,6 +18,7 @@ env.set('LSAN_OPTIONS',
+ test_items = []
+ 
+ test_items = [
++  'backup-crypto',
+   'client',
+   'enc-chat',
+   'cm-db',
+-- 
+2.55.0
+

@@ -117,6 +117,38 @@
                   </object> <!-- ./AdwExpanderRow -->
                 </child>
                 <child>
+                  <object class="AdwExpanderRow" id="key_backup_row">
+                    <property name="title" translatable="yes">Key Backup</property>
+                    <property name="subtitle-lines">0</property>
+                    <child>
+                      <object class="AdwActionRow">
+                        <property name="title" translatable="yes">Restore messages that can’t be decrypted, and save the keys of new ones. Needs the backup of another app, like Element or SchildiChat. The key of the backup is stored in the keyring of this device.</property>
+                        <property name="title-lines">0</property>
+                        <style>
+                          <class name="caption"/>
+                        </style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwPasswordEntryRow" id="recovery_key_row">
+                        <property name="title" translatable="yes">Recovery key or passphrase</property>
+                        <property name="show-apply-button">1</property>
+                        <signal name="apply" handler="ma_details_recovery_key_apply_cb" swapped="yes"/>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="AdwActionRow" id="key_backup_off_row">
+                        <property name="activatable">1</property>
+                        <property name="title" translatable="yes">Stop Using the Backup</property>
+                        <signal name="activated" handler="ma_details_key_backup_off_cb" swapped="yes"/>
+                        <style>
+                          <class name="error"/>
+                        </style>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
                 <object class="AdwExpanderRow">
                   <property name="title" translatable="yes">Sensitive information</property>
                   <child>

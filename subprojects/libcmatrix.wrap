@@ -23,4 +23,5 @@ diff_files =
   libcmatrix/0017-client-Don-t-lose-room-keys-that-were-sent-to-us.patch,
   libcmatrix/0018-input-stream-Verify-the-checksum-of-encrypted-files.patch,
   libcmatrix/0019-enc-Check-incoming-keys-and-messages-and-save-sessio.patch,
-  libcmatrix/0020-room-Only-give-keys-to-the-members-of-the-room.patch
+  libcmatrix/0020-room-Only-give-keys-to-the-members-of-the-room.patch,
+  libcmatrix/0021-Add-the-key-backup-and-fallback-keys.patch

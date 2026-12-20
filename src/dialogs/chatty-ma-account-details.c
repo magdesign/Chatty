@@ -29,6 +29,9 @@
 
 #include <glib/gi18n.h>
 
+#define CMATRIX_USE_EXPERIMENTAL_API
+#include "cmatrix.h"
+
 #include "chatty-avatar.h"
 #include "chatty-ma-account.h"
 #include "chatty-ma-account-details.h"
@@ -56,6 +59,11 @@ struct _ChattyMaAccountDetails
   GtkWidget     *device_id_row;
   GtkWidget     *access_token_row;
 
+  GtkWidget     *key_backup_row;
+  GtkWidget     *recovery_key_row;
+  GtkWidget     *key_backup_off_row;
+
+  GCancellable  *backup_cancellable;
   guint          modified : 1;
   guint          is_deleting_avatar : 1;
   gulong         status_id;
@@ -404,6 +412,104 @@ ma_account_get_3pid_cb (GObject      *object,
   gtk_widget_set_visible (self->phone_row, phones && phones->len > 0);
 }
 
+static CmClient *
+ma_details_get_client (ChattyMaAccountDetails *self)
+{
+  return chatty_ma_account_get_cm_client (CHATTY_MA_ACCOUNT (self->account));
+}
+
+static void
+ma_details_update_key_backup (ChattyMaAccountDetails *self)
+{
+  const char *text = NULL;
+  CmKeyBackupState state;
+
+  g_assert (CHATTY_IS_MA_ACCOUNT_DETAILS (self));
+
+  if (!self->account)
+    return;
+
+  state = cm_client_get_key_backup_state (ma_details_get_client (self));
+
+  if (state == CM_KEY_BACKUP_ON)
+    text = _("On");
+  else if (state == CM_KEY_BACKUP_REPLACED)
+    text = _("The backup was replaced or deleted. Enter the new recovery key.");
+  else
+    text = _("Off");
+
+  adw_expander_row_set_subtitle (ADW_EXPANDER_ROW (self->key_backup_row), text);
+  gtk_widget_set_visible (self->recovery_key_row, state != CM_KEY_BACKUP_ON);
+  gtk_widget_set_visible (self->key_backup_off_row, state != CM_KEY_BACKUP_OFF);
+}
+
+static void
+ma_details_enable_key_backup_cb (GObject      *object,
+                                 GAsyncResult *result,
+                                 gpointer      user_data)
+{
+  g_autoptr(ChattyMaAccountDetails) self = user_data;
+  g_autoptr(GError) error = NULL;
+  const char *text;
+
+  cm_client_enable_key_backup_finish (CM_CLIENT (object), result, &error);
+
+  /* The dialog is closed or shows another account */
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) ||
+      !self->account || ma_details_get_client (self) != CM_CLIENT (object))
+    return;
+
+  gtk_widget_set_sensitive (self->recovery_key_row, TRUE);
+  ma_details_update_key_backup (self);
+
+  if (!error) {
+    gtk_editable_set_text (GTK_EDITABLE (self->recovery_key_row), "");
+    return;
+  }
+
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED))
+    text = _("The recovery key or passphrase is wrong");
+  else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+    text = _("There is no backup yet. Set it up in another app first.");
+  else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))
+    text = _("This kind of backup isn’t supported");
+  else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED))
+    text = _("Not connected");
+  else
+    text = _("Failed to get the backup");
+
+  g_warning ("Error enabling the key backup: %s", error->message);
+  adw_expander_row_set_subtitle (ADW_EXPANDER_ROW (self->key_backup_row), text);
+}
+
+static void
+ma_details_recovery_key_apply_cb (ChattyMaAccountDetails *self)
+{
+  const char *recovery_key;
+
+  g_assert (CHATTY_IS_MA_ACCOUNT_DETAILS (self));
+
+  recovery_key = gtk_editable_get_text (GTK_EDITABLE (self->recovery_key_row));
+  if (!self->account || !*recovery_key)
+    return;
+
+  gtk_widget_set_sensitive (self->recovery_key_row, FALSE);
+  adw_expander_row_set_subtitle (ADW_EXPANDER_ROW (self->key_backup_row), _("Checking…"));
+  cm_client_enable_key_backup_async (ma_details_get_client (self), recovery_key,
+                                     self->backup_cancellable,
+                                     ma_details_enable_key_backup_cb,
+                                     g_object_ref (self));
+}
+
+static void
+ma_details_key_backup_off_cb (ChattyMaAccountDetails *self)
+{
+  g_assert (CHATTY_IS_MA_ACCOUNT_DETAILS (self));
+
+  if (self->account)
+    cm_client_disable_key_backup (ma_details_get_client (self));
+}
+
 static void
 ma_details_status_changed_cb (ChattyMaAccountDetails *self)
 {
@@ -465,6 +571,7 @@ chatty_ma_account_details_finalize (GObject *object)
 {
   ChattyMaAccountDetails *self = (ChattyMaAccountDetails *)object;
 
+  g_clear_object (&self->backup_cancellable);
   g_clear_object (&self->account);
 
   G_OBJECT_CLASS (chatty_ma_account_details_parent_class)->finalize (object);
@@ -516,10 +623,16 @@ chatty_ma_account_details_class_init (ChattyMaAccountDetailsClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyMaAccountDetails, device_id_row);
   gtk_widget_class_bind_template_child (widget_class, ChattyMaAccountDetails, access_token_row);
 
+  gtk_widget_class_bind_template_child (widget_class, ChattyMaAccountDetails, key_backup_row);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMaAccountDetails, recovery_key_row);
+  gtk_widget_class_bind_template_child (widget_class, ChattyMaAccountDetails, key_backup_off_row);
+
   gtk_widget_class_bind_template_callback (widget_class, ma_details_avatar_button_clicked_cb);
   gtk_widget_class_bind_template_callback (widget_class, ma_details_delete_avatar_button_clicked_cb);
   gtk_widget_class_bind_template_callback (widget_class, ma_details_name_row_changed_cb);
   gtk_widget_class_bind_template_callback (widget_class, ma_details_delete_account_clicked_cb);
+  gtk_widget_class_bind_template_callback (widget_class, ma_details_recovery_key_apply_cb);
+  gtk_widget_class_bind_template_callback (widget_class, ma_details_key_backup_off_cb);
 
   gtk_widget_class_install_action (widget_class, "ma-account-details.copy", "s",
                                    on_copy_action_activated);
@@ -630,6 +743,16 @@ chatty_ma_account_details_set_item (ChattyMaAccountDetails *self,
 
   if (self->account != account) {
     g_clear_signal_handler (&self->status_id, self->account);
+    if (self->account)
+      g_signal_handlers_disconnect_by_func (ma_details_get_client (self),
+                                            ma_details_update_key_backup, self);
+    /* Never keep the recovery key for another account */
+    g_cancellable_cancel (self->backup_cancellable);
+    g_clear_object (&self->backup_cancellable);
+    self->backup_cancellable = g_cancellable_new ();
+    gtk_editable_set_text (GTK_EDITABLE (self->recovery_key_row), "");
+    gtk_widget_set_sensitive (self->recovery_key_row, TRUE);
+    adw_expander_row_set_expanded (ADW_EXPANDER_ROW (self->key_backup_row), FALSE);
     gtk_editable_set_text (GTK_EDITABLE (self->name_row), "");
     gtk_widget_set_visible (self->email_row, FALSE);
     gtk_widget_set_visible (self->phone_row, FALSE);
@@ -649,4 +772,9 @@ chatty_ma_account_details_set_item (ChattyMaAccountDetails *self,
                                              G_CALLBACK (ma_details_status_changed_cb),
                                              self, G_CONNECT_SWAPPED);
   ma_details_status_changed_cb (self);
+
+  g_signal_connect_object (ma_details_get_client (self), "key-backup-changed",
+                           G_CALLBACK (ma_details_update_key_backup),
+                           self, G_CONNECT_SWAPPED);
+  ma_details_update_key_backup (self);
 }

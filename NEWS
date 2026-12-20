@@ -15,6 +15,11 @@ Released December 2026
   - Only give the keys to new messages to the members of a room, and replace
     them when somebody leaves
   - Don't lose encryption keys, and check incoming keys and files
+  - Restore missing keys from the key backup of other clients, and save new
+    ones to it. That's off until the recovery key is entered in the details
+    of the account.
+  - Upload a fallback key for when all others are used
+  - Decrypt messages when their key arrives late, and own ones after a restart
 
 chatty 0.9.0~rc1
 ----------------
