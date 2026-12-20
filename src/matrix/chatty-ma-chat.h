@@ -34,5 +34,6 @@ void          chatty_ma_chat_set_data           (ChattyMaChat  *self,
                                                  gpointer       client);
 gboolean      chatty_ma_chat_matches_id         (ChattyMaChat  *self,
                                                  const char    *room_id);
+gboolean      chatty_ma_chat_has_unread_messages (ChattyMaChat *self);
 
 G_END_DECLS

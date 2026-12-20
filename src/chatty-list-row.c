@@ -270,6 +270,12 @@ chatty_list_row_update (ChattyListRow *self)
     if (unread_count) {
       unread = g_strdup_printf ("%d", unread_count);
       gtk_label_set_text (GTK_LABEL (self->unread_message_count), unread);
+    } else if (CHATTY_IS_MA_CHAT (item) &&
+               chatty_ma_chat_has_unread_messages (CHATTY_MA_CHAT (item))) {
+      /* Messages the user doesn't get notified about, e.g. in group chats
+       * with notifications for mentions only */
+      gtk_label_set_text (GTK_LABEL (self->unread_message_count), "⚫︎");
+      gtk_widget_set_visible (self->unread_message_count, TRUE);
     }
 
     last_message_time = chatty_chat_get_last_msg_time (item);

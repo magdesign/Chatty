@@ -14,6 +14,7 @@
 
 #include <glib/gi18n.h>
 
+#include "chatty-ma-chat.h"
 #include "chatty-mm-chat.h"
 #include "chatty-settings.h"
 #include "chatty-message-row.h"
@@ -513,14 +514,30 @@ chat_page_message_items_changed (ChattyChatPage *self)
     gtk_widget_set_valign (self->message_list, GTK_ALIGN_END);
 }
 
+/* If the user can see the messages of the chat */
+static gboolean
+chat_page_is_visible (ChattyChatPage *self)
+{
+  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
+
+  return gtk_widget_get_mapped (GTK_WIDGET (self)) &&
+    GTK_IS_WINDOW (root) && gtk_window_is_active (GTK_WINDOW (root));
+}
+
 static void
 chat_page_chat_changed_cb (ChattyChatPage *self)
 {
   if (!self->chat)
     return;
 
-  if (CHATTY_IS_MM_CHAT (self->chat))
+  if (CHATTY_IS_MM_CHAT (self->chat)) {
     chatty_chat_set_unread_count (self->chat, 0);
+  } else if (CHATTY_IS_MA_CHAT (self->chat) && chat_page_is_visible (self) &&
+             (chatty_chat_get_unread_count (self->chat) ||
+              chatty_ma_chat_has_unread_messages (CHATTY_MA_CHAT (self->chat)))) {
+    /* A message that arrives while the chat is open is read at once */
+    chatty_chat_set_unread_count (self->chat, 0);
+  }
 }
 
 static void
@@ -805,7 +822,7 @@ chatty_chat_page_set_chat (ChattyChatPage *self,
     g_signal_handlers_disconnect_by_func (chatty_chat_get_messages (self->chat),
                                           chat_page_message_items_changed,
                                           self);
-    g_signal_handlers_disconnect_by_func (chatty_chat_get_messages (self->chat),
+    g_signal_handlers_disconnect_by_func (self->chat,
                                           chat_page_chat_changed_cb,
                                           self);
 

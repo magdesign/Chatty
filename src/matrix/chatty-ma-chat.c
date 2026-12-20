@@ -58,6 +58,7 @@ struct _ChattyMaChat
   guint          avatar_loading : 1;
   guint          no_room_avatar : 1;
   guint          members_requested : 1;
+  guint          marking_read : 1;
 };
 
 G_DEFINE_TYPE (ChattyMaChat, chatty_ma_chat, CHATTY_TYPE_CHAT)
@@ -455,6 +456,8 @@ chat_set_read_marker_cb (GObject      *object,
 
   g_assert (CHATTY_IS_MA_CHAT (self));
 
+  self->marking_read = FALSE;
+
   if (cm_room_set_read_marker_finish (self->cm_room, result, &error)) {
     g_signal_emit_by_name (self, "changed", 0);
   } else if (error && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
@@ -469,21 +472,25 @@ chatty_ma_chat_set_unread_count (ChattyChat *chat,
 
   g_assert (CHATTY_IS_MA_CHAT (self));
 
-  if (unread_count == 0) {
-    g_autoptr(CmEvent) event = NULL;
+  if (unread_count == 0 && !self->marking_read) {
     GListModel *model;
-    guint n_items;
 
     model = cm_room_get_events_list (self->cm_room);
-    n_items = g_list_model_get_n_items (model);
 
-    if (n_items == 0)
-      return;
+    for (guint i = g_list_model_get_n_items (model); i > 0; i--) {
+      g_autoptr(CmEvent) event = NULL;
 
-    event = g_list_model_get_item (model, n_items - 1);
-    cm_room_set_read_marker_async (self->cm_room,
-                                   event, event,
-                                   chat_set_read_marker_cb, self);
+      event = g_list_model_get_item (model, i - 1);
+      /* Messages being sent have no id yet */
+      if (!cm_event_get_id (event))
+        continue;
+
+      self->marking_read = TRUE;
+      cm_room_set_read_marker_async (self->cm_room,
+                                     event, event,
+                                     chat_set_read_marker_cb, self);
+      break;
+    }
   }
 }
 
@@ -1298,6 +1305,24 @@ chatty_ma_chat_set_data (ChattyMaChat  *self,
       !g_list_model_get_n_items (G_LIST_MODEL (self->filtered_event_list)) &&
       cm_room_get_status (self->cm_room) == CM_STATUS_JOIN)
     chatty_chat_load_past_messages (CHATTY_CHAT (self), 20);
+}
+
+/**
+ * chatty_ma_chat_has_unread_messages:
+ * @self: A #ChattyMaChat
+ *
+ * Whether there are messages the user didn't read, including those the user
+ * doesn't want to be notified about.  chatty_chat_get_unread_count() is 0 if
+ * there are only such messages.
+ *
+ * Returns: %TRUE if there are unread messages
+ */
+gboolean
+chatty_ma_chat_has_unread_messages (ChattyMaChat *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MA_CHAT (self), FALSE);
+
+  return cm_room_has_unread_messages (self->cm_room);
 }
 
 /**
