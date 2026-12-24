@@ -1,4 +1,4 @@
-From bac05466ecd27f98825a7e296c311c6188410468 Mon Sep 17 00:00:00 2001
+From 940ab9916dc879116d89f3d7cff737ebc5f4f7fc Mon Sep 17 00:00:00 2001
 From: magdesign <magdesign@cock.li>
 Date: Thu, 24 Dec 2026 14:47:22 +0200
 Subject: [PATCH] Start direct chats, join rooms by alias, and give keys to
@@ -15,20 +15,25 @@ to join through.
 
 Give the keys to users who are invited too, if the history visibility of
 the room lets them read what's written before they join. They never could
-read that otherwise.
+read that otherwise. A new key is used when the visibility changes.
 
 m.direct arrives again with every new direct chat. Don't replace the names
-of the people in all others with their addresses then.
+of the people in all others with their addresses then. Tell whether a room
+is in it with cm_room_is_direct(), which is public now, and notify the name
+when that changes.
 
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+The user stayed in the list of the invited after accepting an invitation.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
 ---
  src/cm-client.c                 | 478 +++++++++++++++++++++++++++++++-
  src/cm-client.h                 |  16 ++
- src/cm-room-private.h           |   3 +
- src/cm-room.c                   | 252 ++++++++++++++---
+ src/cm-room-private.h           |   4 +-
+ src/cm-room.c                   | 284 ++++++++++++++++---
+ src/cm-room.h                   |   1 +
  src/events/cm-room-event-list.c |   9 +-
  tests/room.c                    |  76 +++++
- 6 files changed, 775 insertions(+), 59 deletions(-)
+ 7 files changed, 807 insertions(+), 61 deletions(-)
 
 diff --git a/src/cm-client.c b/src/cm-client.c
 index bea2e5e..b643f7c 100644
@@ -602,10 +607,10 @@ index 9d2862d..d2d8dfe 100644
                                                         GCancellable        *cancellable,
                                                         GAsyncReadyCallback  callback,
 diff --git a/src/cm-room-private.h b/src/cm-room-private.h
-index e57797d..b1e2276 100644
+index e57797d..84badcb 100644
 --- a/src/cm-room-private.h
 +++ b/src/cm-room-private.h
-@@ -47,6 +47,9 @@ void          cm_room_set_name                     (CmRoom              *self,
+@@ -47,12 +47,14 @@ void          cm_room_set_name                     (CmRoom              *self,
                                                      const char          *name);
  void          cm_room_set_generated_name           (CmRoom              *self,
                                                      const char          *name);
@@ -615,8 +620,14 @@ index e57797d..b1e2276 100644
  gint64        cm_room_get_encryption_rotation_time (CmRoom              *self);
  CmStatus      cm_room_get_status                   (CmRoom              *self);
  void          cm_room_set_status                   (CmRoom              *self,
+                                                     CmStatus             status);
+ guint         cm_room_get_encryption_msg_count     (CmRoom              *self);
+-gboolean      cm_room_is_direct                    (CmRoom              *self);
+ void          cm_room_set_is_direct                (CmRoom              *self,
+                                                     gboolean             is_direct);
+ void          cm_room_get_name_async               (CmRoom              *self,
 diff --git a/src/cm-room.c b/src/cm-room.c
-index 948db00..45dbe11 100644
+index 948db00..5563104 100644
 --- a/src/cm-room.c
 +++ b/src/cm-room.c
 @@ -96,6 +96,8 @@ struct _CmRoom
@@ -967,7 +978,61 @@ index 948db00..45dbe11 100644
  /* cm_room_get_encryption_rotation_time:
   *
   * Return the time in milliseconds after which the key
-@@ -3705,10 +3872,7 @@ cm_room_update_user (CmRoom  *self,
+@@ -1710,6 +1877,15 @@ cm_room_get_encryption_msg_count (CmRoom *self)
+   return cm_room_event_get_rotation_count ((gpointer)event);
+ }
+ 
++/**
++ * cm_room_is_direct:
++ * @self: A #CmRoom
++ *
++ * Whether the user's clients marked the room as a chat with one other
++ * person (m.direct). #CmRoom:name is notified when it changes.
++ *
++ * Returns: %TRUE if @self is a direct chat
++ */
+ gboolean
+ cm_room_is_direct (CmRoom *self)
+ {
+@@ -1724,7 +1900,12 @@ cm_room_set_is_direct (CmRoom   *self,
+ {
+   g_return_if_fail (CM_IS_ROOM (self));
+ 
++  if (self->is_direct == !!is_direct)
++    return;
++
+   self->is_direct = !!is_direct;
++  /* What the room is shown as depends on it, have it looked at again */
++  g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_NAME]);
+ }
+ 
+ static void
+@@ -3646,7 +3827,23 @@ cm_room_update_user (CmRoom  *self,
+   if (member_status == CM_STATUS_JOIN &&
+       cm_event_get_sender_id (event) ==
+       cm_client_get_user_id (self->client))
+-    return;
++    {
++      CmRoomMember *invite;
++
++      /* The user accepted the invitation, and isn't invited anymore */
++      user_id = cm_room_event_get_room_member_id (CM_ROOM_EVENT (event));
++      invite = user_id ? g_hash_table_lookup (self->invited_members_table, user_id) : NULL;
++      if (invite)
++        {
++          g_object_ref (invite);
++          g_hash_table_remove (self->invited_members_table, user_id);
++          cm_utils_remove_list_item (self->invited_members, invite);
++          g_object_unref (invite);
++          g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_NAME]);
++        }
++
++      return;
++    }
+ 
+   child = cm_event_get_json (event);
+   g_return_if_fail (child);
+@@ -3705,10 +3902,7 @@ cm_room_update_user (CmRoom  *self,
            return;
          }
  
@@ -979,6 +1044,18 @@ index 948db00..45dbe11 100644
        self->db_save_pending = TRUE;
  
        /* Clear the name so that it will be regenerated when name is requested */
+diff --git a/src/cm-room.h b/src/cm-room.h
+index 30f05c8..29a0d00 100644
+--- a/src/cm-room.h
++++ b/src/cm-room.h
+@@ -29,6 +29,7 @@ gboolean      cm_room_self_has_power_for_event    (CmRoom                *self,
+ const char   *cm_room_get_name                    (CmRoom                *self);
+ const char   *cm_room_get_past_name               (CmRoom                *self);
+ gboolean      cm_room_is_encrypted                (CmRoom                *self);
++gboolean      cm_room_is_direct                   (CmRoom                *self);
+ GListModel   *cm_room_get_joined_members          (CmRoom                *self);
+ void          cm_room_load_joined_members_async   (CmRoom                *self,
+                                                    GCancellable          *cancellable,
 diff --git a/src/events/cm-room-event-list.c b/src/events/cm-room-event-list.c
 index db8d74e..149b423 100644
 --- a/src/events/cm-room-event-list.c

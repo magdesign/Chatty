@@ -40,6 +40,9 @@ struct _ChattyMaChat
   GdkPixbuf           *avatar;
   GCancellable        *avatar_cancellable;
   GListStore          *buddy_list;
+  /* Who wrote messages without being a member (yet, or anymore).  They
+   * aren't in @buddy_list, which has the members in the order of the room */
+  GListStore          *sender_list;
   GListStore          *message_list;
   GtkFilterListModel  *filtered_event_list;
 
@@ -110,12 +113,21 @@ ma_chat_find_cm_user (ChattyMaChat *self,
     }
   }
 
+  if (model != G_LIST_MODEL (self->sender_list))
+    {
+      ChattyMaBuddy *buddy;
+
+      buddy = ma_chat_find_cm_user (self, G_LIST_MODEL (self->sender_list), user, NULL, FALSE);
+      if (buddy)
+        return buddy;
+    }
+
   if (add_if_missing)
     {
       ChattyMaBuddy *buddy;
 
       buddy = chatty_ma_buddy_new_with_user (user);
-      g_list_store_append (self->buddy_list, buddy);
+      g_list_store_append (self->sender_list, buddy);
 
       return buddy;
     }
@@ -1020,8 +1032,10 @@ chatty_ma_chat_finalize (GObject *object)
 
   g_list_store_remove_all (self->message_list);
   g_list_store_remove_all (self->buddy_list);
+  g_list_store_remove_all (self->sender_list);
   g_clear_object (&self->message_list);
   g_clear_object (&self->buddy_list);
+  g_clear_object (&self->sender_list);
   g_clear_object (&self->avatar);
   g_clear_object (&self->other_buddy);
 
@@ -1106,6 +1120,7 @@ chatty_ma_chat_init (ChattyMaChat *self)
   self->filtered_event_list = gtk_filter_list_model_new (g_object_ref (G_LIST_MODEL (self->message_list)),
                                                          GTK_FILTER (filter));
   self->buddy_list = g_list_store_new (CHATTY_TYPE_MA_BUDDY);
+  self->sender_list = g_list_store_new (CHATTY_TYPE_MA_BUDDY);
 }
 
 static void
@@ -1154,12 +1169,18 @@ joined_members_changed_cb (ChattyMaChat *self,
     {
       g_autoptr(CmUser) user = NULL;
       ChattyMaBuddy *buddy;
+      guint index = 0;
 
       if (!items)
         items = g_ptr_array_new_with_free_func (g_object_unref);
 
       user = g_list_model_get_item (model, i);
-      buddy = chatty_ma_buddy_new_with_user (user);
+      /* The same one as for the messages they wrote before */
+      buddy = ma_chat_find_cm_user (self, G_LIST_MODEL (self->sender_list), user, &index, FALSE);
+      if (buddy)
+        g_list_store_remove (self->sender_list, index);
+      else
+        buddy = chatty_ma_buddy_new_with_user (user);
       g_ptr_array_add (items, buddy);
     }
 

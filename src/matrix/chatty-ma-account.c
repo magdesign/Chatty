@@ -840,9 +840,12 @@ ma_account_update_direct_chat (ChattyMaAccount *self,
       chatty_utils_get_item_position (G_LIST_MODEL (self->chat_list), chat, NULL)) {
     const char *name = chatty_item_get_name (CHATTY_ITEM (chat));
 
-    /* A room that was given a name of its own is a room that happens to
-     * have two members.  The chats with somebody are named after them. */
-    is_direct = g_strcmp0 (name, chatty_item_get_name (other)) == 0 ||
+    /* What the user's clients marked as chats with somebody.  The name
+     * says nothing then: it's kept when the other one changes theirs.
+     * Else a room that was given a name of its own is a room that happens
+     * to have two members, and chats with somebody are named after them. */
+    is_direct = cm_room_is_direct (chatty_ma_chat_get_cm_room (CHATTY_MA_CHAT (chat))) ||
+      g_strcmp0 (name, chatty_item_get_name (other)) == 0 ||
       g_strcmp0 (name, chatty_item_get_username (other)) == 0;
   }
 
@@ -956,6 +959,10 @@ ma_account_sync_chats (ChattyMaAccount *self)
       if (GPOINTER_TO_INT (g_object_get_data (G_OBJECT (chat), "ma-chat-state")) != (int)state) {
         g_object_set_data (G_OBJECT (chat), "ma-chat-state", GINT_TO_POINTER (state));
         g_list_model_items_changed (G_LIST_MODEL (self->chat_list), i - 1, 1, 1);
+
+        /* The members of an invitation weren't asked for */
+        if (self->contacts_requested && CHATTY_IS_MA_CHAT (chat))
+          chatty_ma_chat_load_members (CHATTY_MA_CHAT (chat));
       }
     } else {
       g_list_store_remove (self->chat_list, i - 1);
