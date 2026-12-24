@@ -58,6 +58,7 @@ struct _ChattyNewChatDialog
   GtkWidget *new_chat_stack;
   GtkWidget *accounts_list;
   GtkWidget *contact_name_entry;
+  GtkWidget *label_alias;
   GtkWidget *contact_alias_entry;
   GtkWidget *add_in_contacts_button;
 
@@ -308,6 +309,7 @@ account_list_row_activated_cb (ChattyNewChatDialog *self,
 {
   ChattyAccount *account;
   GtkWidget       *prefix_radio;
+  gboolean         is_matrix;
 
   g_assert (CHATTY_IS_NEW_CHAT_DIALOG (self));
 
@@ -321,6 +323,14 @@ account_list_row_activated_cb (ChattyNewChatDialog *self,
     chatty_new_chat_set_edit_mode (self, FALSE);
   else
     chatty_new_chat_set_edit_mode (self, TRUE);
+
+  /* There's no contact list on Matrix, so no place for a name */
+  is_matrix = CHATTY_IS_MA_ACCOUNT (account);
+  gtk_widget_set_visible (self->label_alias, !is_matrix);
+  gtk_widget_set_visible (self->contact_alias_entry, !is_matrix);
+  gtk_entry_set_placeholder_text (GTK_ENTRY (self->contact_name_entry),
+                                  is_matrix ? "@name:example.org" : "name@example.org");
+  contact_name_text_changed_cb (self);
 }
 
 static void
@@ -328,10 +338,43 @@ new_chat_dialog_start_chat_cb (GObject      *object,
                                GAsyncResult *result,
                                gpointer      user_data)
 {
+  g_autoptr(ChattyNewChatDialog) self = user_data;
   g_autoptr(GError) error = NULL;
+  AdwDialog *dialog;
+  GtkWidget *parent;
 
-  if (!chatty_account_start_direct_chat_finish (CHATTY_ACCOUNT (object), result, &error))
-    g_warning ("Failed to start chat: %s", error->message);
+  g_assert (CHATTY_IS_NEW_CHAT_DIALOG (self));
+
+  gtk_spinner_stop (GTK_SPINNER (self->progress_spinner));
+  gtk_widget_set_visible (self->progress_spinner, FALSE);
+  gtk_widget_set_sensitive (self->main_stack, TRUE);
+  contact_name_text_changed_cb (self);
+
+  if (chatty_account_start_direct_chat_finish (CHATTY_ACCOUNT (object), result, &error)) {
+    if (gtk_widget_get_root (GTK_WIDGET (self)))
+      adw_dialog_close (ADW_DIALOG (self));
+    return;
+  }
+
+  g_warning ("Failed to start chat: %s", error->message);
+
+  /* The user may have closed this one in the meantime */
+  if (gtk_widget_get_root (GTK_WIDGET (self)))
+    parent = GTK_WIDGET (self);
+  else
+    parent = GTK_WIDGET (gtk_application_get_active_window (GTK_APPLICATION (g_application_get_default ())));
+
+  if (!parent)
+    return;
+
+  dialog = adw_alert_dialog_new (_("Error"), NULL);
+  adw_alert_dialog_format_body (ADW_ALERT_DIALOG (dialog),
+                                _("Error starting chat: %s"),
+                                error->message);
+  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
+  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "close");
+  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "close");
+  adw_dialog_present (dialog, parent);
 }
 
 static void
@@ -360,10 +403,16 @@ new_chat_dialog_apply_button_clicked_cb (ChattyNewChatDialog *self)
 
     buddies = g_ptr_array_new_full (1, g_free);
     g_ptr_array_add (buddies, g_strdup (who));
-    chatty_account_start_direct_chat_async (self->selected_account, buddies,
-                                            new_chat_dialog_start_chat_cb, NULL);
 
-    adw_dialog_close (ADW_DIALOG (self));
+    /* Keep the dialog until we know whether it worked. It can be closed
+     * in the meantime, the chat opens anyway. */
+    gtk_widget_set_sensitive (self->main_stack, FALSE);
+    gtk_widget_set_sensitive (self->apply_button, FALSE);
+    gtk_widget_set_visible (self->progress_spinner, TRUE);
+    gtk_spinner_start (GTK_SPINNER (self->progress_spinner));
+    chatty_account_start_direct_chat_async (self->selected_account, buddies,
+                                            new_chat_dialog_start_chat_cb,
+                                            g_object_ref (self));
   } else if (gtk_stack_get_visible_child (GTK_STACK (self->main_stack)) == self->contact_list_view) {
     GListModel *model;
 
@@ -395,6 +444,13 @@ chatty_new_chat_name_check (ChattyNewChatDialog *self,
   g_return_if_fail (CHATTY_IS_NEW_CHAT_DIALOG (self));
 
   name = gtk_editable_get_text (GTK_EDITABLE (entry));
+
+  if (CHATTY_IS_MA_ACCOUNT (self->selected_account)) {
+    g_autofree char *user_id = chatty_utils_parse_matrix_id (name, NULL);
+
+    gtk_widget_set_sensitive (button, user_id && *user_id == '@');
+    return;
+  }
 
   protocol = chatty_item_get_protocols (CHATTY_ITEM (self->selected_account));
   valid_protocol = chatty_utils_username_is_valid (name, protocol);
@@ -450,8 +506,8 @@ chatty_new_chat_add_account_to_list (ChattyNewChatDialog *self,
       !CHATTY_IS_MM_ACCOUNT (account))
     return;
 
-  /* We don't handle native matrix accounts here  */
-  if (CHATTY_IS_MA_ACCOUNT (account))
+  if (CHATTY_IS_MA_ACCOUNT (account) &&
+      chatty_account_get_status (account) != CHATTY_CONNECTED)
     return;
 
   row = ADW_ACTION_ROW (adw_action_row_new ());
@@ -486,18 +542,11 @@ chatty_new_chat_populate_account_list (ChattyNewChatDialog *self)
   AdwActionRow *row;
   GtkWidget *child;
   guint         n_items;
-  int index;
 
   g_return_if_fail (CHATTY_IS_NEW_CHAT_DIALOG (self));
 
-  index = 0;
-  do {
-    child = (GtkWidget *)gtk_list_box_get_row_at_index (GTK_LIST_BOX (self->accounts_list), index);
-
-    if (child)
-      gtk_list_box_remove (GTK_LIST_BOX (self->accounts_list), child);
-    index++;
-  } while (child);
+  while ((child = (GtkWidget *)gtk_list_box_get_row_at_index (GTK_LIST_BOX (self->accounts_list), 0)))
+    gtk_list_box_remove (GTK_LIST_BOX (self->accounts_list), child);
 
   model = chatty_manager_get_accounts (chatty_manager_get_default ());
 
@@ -594,6 +643,7 @@ chatty_new_chat_dialog_class_init (ChattyNewChatDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyNewChatDialog, contact_list);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewChatDialog, contact_edit_grid);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewChatDialog, contact_name_entry);
+  gtk_widget_class_bind_template_child (widget_class, ChattyNewChatDialog, label_alias);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewChatDialog, contact_alias_entry);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewChatDialog, accounts_list);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewChatDialog, add_in_contacts_button);

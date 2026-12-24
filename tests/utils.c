@@ -159,6 +159,103 @@ test_utils_username_valid (void)
 }
 
 static void
+test_utils_odd_phonenumber (void)
+{
+  /* Senders of SMS can have any name */
+  const char *array[] = { "50%OFF", "100%", "%", "%0", "%zz", "a%00b", "\xff", "sms:%", "sms://" };
+
+  for (guint i = 0; i < G_N_ELEMENTS (array); i++) {
+    g_autofree char *number = chatty_utils_check_phonenumber (array[i], "FI");
+
+    g_assert_null (number);
+  }
+}
+
+static void
+test_utils_find_url (void)
+{
+  const struct {
+    const char *text;
+    const char *url;
+  } array[] = {
+    { "no link here.", NULL },
+    { "http://a.b", "http://a.b" },
+    { "see https://a.b/c now", "https://a.b/c" },
+    { "www.a.b", "www.a.b" },
+    { "xhttp://a.b", NULL },
+    /* Brackets at the end of the text */
+    { "http://a(b)", "http://a(b)" },
+    { "https://en.wikipedia.org/wiki/Foo_(bar)", "https://en.wikipedia.org/wiki/Foo_(bar)" },
+    { "https://a.b/c_(d) and more", "https://a.b/c_(d)" },
+    { "https://a.b/c_(d)(e)", "https://a.b/c_(d)(e)" },
+    { "http://a(", "http://a" },
+    { "http://a()", "http://a()" },
+    { "http://a(b", "http://a" },
+    { "(http://a.b)", "http://a.b" },
+    { "http://ä.b/ö(ü)", "http://ä.b/ö(ü)" },
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS (array); i++) {
+    /* An own copy, so that tools see reads past its end */
+    g_autofree char *text = g_strdup (array[i].text);
+    g_autofree char *found = NULL;
+    const char *url, *end = NULL;
+
+    url = chatty_utils_find_url (text, &end);
+    if (url) {
+      g_assert_true (url >= text && end > url && end <= text + strlen (text));
+      found = g_strndup (url, end - url);
+    }
+    g_assert_cmpstr (found, ==, array[i].url);
+  }
+}
+
+static void
+test_utils_matrix_id (void)
+{
+  const struct {
+    const char *text;
+    const char *id;
+    const char *via;
+  } array[] = {
+    { "@alice:example.org", "@alice:example.org", NULL },
+    { "  @a+b:example.org:8448\n", "@a+b:example.org:8448", NULL },
+    { "#room:example.org", "#room:example.org", NULL },
+    { "#café:example.org", "#café:example.org", NULL },
+    { "!abc:example.org", "!abc:example.org", NULL },
+    { "!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM", "!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM", NULL },
+    { "https://matrix.to/#/@alice:example.org", "@alice:example.org", NULL },
+    { "https://matrix.to/#/%23room%3Aexample.org", "#room:example.org", NULL },
+    { "https://matrix.to/#/!abc:example.org/$event?via=b.org&via=c.org", "!abc:example.org", "b.org" },
+    { "https://matrix.to/#/!abc%3Aexample.org?via=b.org%3A8448", "!abc:example.org", "b.org:8448" },
+    { "matrix:u/alice:example.org?action=chat", "@alice:example.org", NULL },
+    { "matrix:r/room:example.org", "#room:example.org", NULL },
+    { "matrix:roomid/abc:example.org/e/event?via=b.org", "!abc:example.org", "b.org" },
+    { NULL, NULL, NULL },
+    { "", NULL, NULL },
+    { "#", NULL, NULL },
+    { "alice", NULL, NULL },
+    { "alice@example.org", NULL, NULL },
+    { "@alice", NULL, NULL },
+    { "@:example.org", NULL, NULL },
+    { "#room:", NULL, NULL },
+    { "#my room:example.org", NULL, NULL },
+    { "https://matrix.to/#/", NULL, NULL },
+    { "https://matrix.to/#/%23room%0A%3Aexample.org", NULL, NULL },
+    { "https://example.org/#/@alice:example.org", NULL, NULL },
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS (array); i++) {
+    g_autofree char *id = NULL;
+    g_autofree char *via = NULL;
+
+    id = chatty_utils_parse_matrix_id (array[i].text, &via);
+    g_assert_cmpstr (id, ==, array[i].id);
+    g_assert_cmpstr (via, ==, array[i].via);
+  }
+}
+
+static void
 test_utils_groupname_valid (void)
 {
   typedef struct data {
@@ -433,6 +530,9 @@ main (int   argc,
   g_test_add_func ("/utils/check-phone", test_phone_utils_check_phone);
   g_test_add_func ("/utils/username_valid", test_utils_username_valid);
   g_test_add_func ("/utils/groupname_valid", test_utils_groupname_valid);
+  g_test_add_func ("/utils/matrix_id", test_utils_matrix_id);
+  g_test_add_func ("/utils/find_url", test_utils_find_url);
+  g_test_add_func ("/utils/odd-phonenumber", test_utils_odd_phonenumber);
   g_test_add_func ("/utils/jabber_id_strip", test_utils_jabber_id_strip);
   g_test_add_func ("/message-text/strip_utmstrip_utm_from_url", test_message_strip_utm_from_url);
   g_test_add_func ("/message-text/strip_utmstrip_utm_from_message", test_message_strip_utm_from_message);

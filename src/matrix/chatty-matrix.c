@@ -40,17 +40,44 @@ struct _ChattyMatrix
 
   gboolean       disable_auto_login;
   gboolean       is_ready;
+  gboolean       connected;
 };
 
 G_DEFINE_TYPE (ChattyMatrix, chatty_matrix, G_TYPE_OBJECT)
 
 enum {
   PROP_0,
+  PROP_CONNECTED,
   PROP_ENABLED,
   N_PROPS
 };
 
 static GParamSpec *properties[N_PROPS];
+
+static void
+matrix_update_connected (ChattyMatrix *self)
+{
+  GListModel *accounts;
+  gboolean connected = FALSE;
+  guint n_items;
+
+  g_assert (CHATTY_IS_MATRIX (self));
+
+  accounts = G_LIST_MODEL (self->account_list);
+  n_items = g_list_model_get_n_items (accounts);
+
+  for (guint i = 0; i < n_items && !connected; i++) {
+    g_autoptr(ChattyAccount) account = g_list_model_get_item (accounts, i);
+
+    connected = chatty_account_get_status (account) == CHATTY_CONNECTED;
+  }
+
+  if (connected == self->connected)
+    return;
+
+  self->connected = connected;
+  g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_CONNECTED]);
+}
 
 static void
 matrix_ma_account_changed_cb (ChattyMatrix    *self,
@@ -66,6 +93,8 @@ matrix_ma_account_changed_cb (ChattyMatrix    *self,
                                       chatty_ma_account_get_chat_list (account),
                                       &position))
     g_list_model_items_changed (G_LIST_MODEL (self->list_of_chat_list), position, 1, 1);
+
+  matrix_update_connected (self);
 }
 
 static void
@@ -78,6 +107,10 @@ chatty_matrix_get_property (GObject    *object,
 
   switch (prop_id)
     {
+    case PROP_CONNECTED:
+      g_value_set_boolean (value, self->connected);
+      break;
+
     case PROP_ENABLED:
       g_value_set_boolean (value, chatty_matrix_is_enabled (self));
       break;
@@ -112,6 +145,18 @@ chatty_matrix_class_init (ChattyMatrixClass *klass)
 
   object_class->finalize = chatty_matrix_finalize;
   object_class->get_property = chatty_matrix_get_property;
+
+  /**
+   * ChattyMatrix:connected:
+   *
+   * Whether at least one account is connected
+   */
+  properties[PROP_CONNECTED] =
+    g_param_spec_boolean ("connected",
+                          "matrix connected",
+                          "matrix connected",
+                          FALSE,
+                          G_PARAM_READABLE | G_PARAM_STATIC_STRINGS);
 
   /**
    * ChattyMatrix:enabled:
@@ -161,6 +206,20 @@ chatty_matrix_is_enabled (ChattyMatrix *self)
   g_return_val_if_fail (CHATTY_IS_MATRIX (self), FALSE);
 
   return self->is_ready;
+}
+
+/**
+ * chatty_matrix_is_connected:
+ * @self: A #ChattyMatrix
+ *
+ * Returns: %TRUE if at least one Matrix account is connected.
+ */
+gboolean
+chatty_matrix_is_connected (ChattyMatrix *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MATRIX (self), FALSE);
+
+  return self->connected;
 }
 
 static void
@@ -219,6 +278,7 @@ matrix_client_list_changed_cb (ChattyMatrix *self,
 
   g_list_store_splice (self->account_list, position, removed,
                        items ? items->pdata : NULL, added);
+  matrix_update_connected (self);
 }
 
 void

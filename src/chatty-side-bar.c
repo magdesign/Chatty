@@ -93,7 +93,7 @@ side_bar_active_protocols_changed_cb (ChattySideBar *self)
   ChattyManager *manager;
   ChattyAccount *mm_account;
   ChattyProtocol protocols;
-  gboolean has_mms, has_sms, has_im;
+  gboolean has_mms, has_sms, has_im, has_matrix;
 
   g_assert (CHATTY_IS_SIDE_BAR (self));
 
@@ -103,9 +103,10 @@ side_bar_active_protocols_changed_cb (ChattySideBar *self)
   has_mms = chatty_mm_account_has_mms_feature (CHATTY_MM_ACCOUNT (mm_account));
   has_sms = !!(protocols & CHATTY_PROTOCOL_MMS_SMS);
   has_im  = !!(protocols & ~CHATTY_PROTOCOL_MMS_SMS);
+  has_matrix = chatty_manager_has_matrix_connected (manager);
 
-  gtk_widget_set_sensitive (self->add_chat_button, has_sms || has_im);
-  gtk_widget_set_sensitive (self->new_group_chat_button, has_im);
+  gtk_widget_set_sensitive (self->add_chat_button, has_sms || has_im || has_matrix);
+  gtk_widget_set_sensitive (self->new_group_chat_button, has_im || has_matrix);
   gtk_widget_set_visible (self->new_sms_mms_button, has_mms && has_sms);
 }
 

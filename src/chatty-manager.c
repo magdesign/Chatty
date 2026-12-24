@@ -362,6 +362,9 @@ chatty_manager_load (ChattyManager *self)
                              chatty_matrix_get_chat_list (self->matrix));
   manager_add_to_flat_model (self->contact_list,
                              chatty_matrix_get_contact_list (self->matrix));
+  g_signal_connect_object (self->matrix, "notify::connected",
+                           G_CALLBACK (manager_mm_account_changed_cb), self,
+                           G_CONNECT_SWAPPED);
   chatty_matrix_load (self->matrix);
 
   /* XMPP Setup */
@@ -456,6 +459,23 @@ chatty_manager_get_active_protocols (ChattyManager *self)
   return protocols;
 }
 
+/**
+ * chatty_manager_has_matrix_connected:
+ * @self: A #ChattyManager
+ *
+ * Matrix isn't one of chatty_manager_get_active_protocols(), which
+ * is about the protocols contacts from the address book are for.
+ * #ChattyManager:active-protocols is notified when this changes too.
+ *
+ * Returns: %TRUE if at least one Matrix account is connected.
+ */
+gboolean
+chatty_manager_has_matrix_connected (ChattyManager *self)
+{
+  g_return_val_if_fail (CHATTY_IS_MANAGER (self), FALSE);
+
+  return self->matrix && chatty_matrix_is_connected (self->matrix);
+}
 
 ChattyEds *
 chatty_manager_get_eds (ChattyManager *self)

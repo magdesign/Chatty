@@ -13,6 +13,7 @@
 #include <glib/gi18n.h>
 
 #include "chatty-history.h"
+#include "chatty-manager.h"
 #include "chatty-utils.h"
 #include "chatty-ma-chat.h"
 #include "chatty-ma-key-chat.h"
@@ -323,6 +324,309 @@ chatty_ma_account_leave_chat_async (ChattyAccount       *account,
                        g_steal_pointer (&task));
 }
 
+/* How long the server may take to tell about a room we are in, in seconds */
+#define NEW_CHAT_TIMEOUT 60
+
+typedef struct {
+  char  *room_id;
+  gulong changed_id;
+  guint  timeout_id;
+  guint  found_id;
+} NewChatData;
+
+static void
+new_chat_data_free (gpointer user_data)
+{
+  NewChatData *data = user_data;
+
+  g_free (data->room_id);
+  g_free (data);
+}
+
+static ChattyChat *
+ma_account_find_joined_chat (ChattyMaAccount *self,
+                             const char      *room_id)
+{
+  GListModel *model = G_LIST_MODEL (self->chat_list);
+  guint n_items = g_list_model_get_n_items (model);
+
+  for (guint i = 0; i < n_items; i++) {
+    g_autoptr(ChattyChat) chat = g_list_model_get_item (model, i);
+
+    if (CHATTY_IS_MA_CHAT (chat) &&
+        chatty_chat_get_chat_state (chat) == CHATTY_CHAT_JOINED &&
+        g_strcmp0 (chatty_chat_get_chat_name (chat), room_id) == 0)
+      return g_steal_pointer (&chat);
+  }
+
+  return NULL;
+}
+
+static void
+ma_account_stop_waiting (ChattyMaAccount *self,
+                         NewChatData     *data)
+{
+  g_clear_signal_handler (&data->changed_id, self->chat_list);
+  g_clear_handle_id (&data->timeout_id, g_source_remove);
+  g_clear_handle_id (&data->found_id, g_source_remove);
+}
+
+static gboolean
+ma_account_new_chat_found_cb (gpointer user_data)
+{
+  GTask *task = user_data;
+  ChattyMaAccount *self = g_task_get_source_object (task);
+  NewChatData *data = g_task_get_task_data (task);
+  ChattyChat *chat;
+
+  data->found_id = 0;
+  chat = ma_account_find_joined_chat (self, data->room_id);
+
+  /* Gone again */
+  if (!chat)
+    return G_SOURCE_REMOVE;
+
+  ma_account_stop_waiting (self, data);
+  g_task_return_pointer (task, chat, g_object_unref);
+  g_object_unref (task);
+
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+ma_account_new_chat_timeout_cb (gpointer user_data)
+{
+  GTask *task = user_data;
+  NewChatData *data = g_task_get_task_data (task);
+
+  data->timeout_id = 0;
+  ma_account_stop_waiting (g_task_get_source_object (task), data);
+  g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_TIMED_OUT,
+                           _("The server takes long, the chat will be in the list later"));
+  g_object_unref (task);
+
+  return G_SOURCE_REMOVE;
+}
+
+static void
+ma_account_check_new_chat (GTask *task)
+{
+  ChattyMaAccount *self = g_task_get_source_object (task);
+  NewChatData *data = g_task_get_task_data (task);
+  g_autoptr(ChattyChat) chat = NULL;
+
+  if (data->found_id)
+    return;
+
+  /* Not now, the list may be in the middle of being changed */
+  chat = ma_account_find_joined_chat (self, data->room_id);
+  if (chat)
+    data->found_id = g_idle_add (ma_account_new_chat_found_cb, task);
+}
+
+/*
+ * Complete @task with the chat of @room_id. The server has the user in the
+ * room, but we get the room with one of the next syncs only.
+ */
+static void
+ma_account_wait_for_chat (ChattyMaAccount *self,
+                          GTask           *task,
+                          const char      *room_id)
+{
+  NewChatData *data;
+
+  data = g_new0 (NewChatData, 1);
+  data->room_id = g_strdup (room_id);
+  g_task_set_task_data (task, data, new_chat_data_free);
+
+  g_object_ref (task);
+  data->changed_id = g_signal_connect_swapped (self->chat_list, "items-changed",
+                                               G_CALLBACK (ma_account_check_new_chat), task);
+  data->timeout_id = g_timeout_add_seconds (NEW_CHAT_TIMEOUT,
+                                            ma_account_new_chat_timeout_cb, task);
+  ma_account_check_new_chat (task);
+}
+
+static void
+ma_account_join_room_cb (GObject      *object,
+                         GAsyncResult *result,
+                         gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  const char *room_id;
+  GError *error = NULL;
+
+  if (!cm_client_join_room_finish (CM_CLIENT (object), result, &error)) {
+    g_task_return_error (task, error);
+    return;
+  }
+
+  room_id = cm_client_join_room_get_room_id (CM_CLIENT (object), result);
+  if (!room_id) {
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                             "The server didn't tell the ID of the room");
+    return;
+  }
+
+  ma_account_wait_for_chat (g_task_get_source_object (task), task, room_id);
+}
+
+/**
+ * chatty_ma_account_join_room_async:
+ * @self: A #ChattyMaAccount
+ * @address: The address of a room, or a link to it, see
+ *   chatty_utils_parse_matrix_id()
+ * @callback: A #GAsyncReadyCallback
+ * @user_data: The user data for @callback
+ *
+ * Join a room that's open to everybody, or that the user is
+ * invited to.
+ */
+void
+chatty_ma_account_join_room_async (ChattyMaAccount     *self,
+                                   const char          *address,
+                                   GAsyncReadyCallback  callback,
+                                   gpointer             user_data)
+{
+  g_autoptr(GTask) task = NULL;
+  g_autofree char *room = NULL;
+  g_autofree char *via = NULL;
+
+  g_return_if_fail (CHATTY_IS_MA_ACCOUNT (self));
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_ma_account_join_room_async);
+
+  room = chatty_utils_parse_matrix_id (address, &via);
+  if (!room || *room == '@') {
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                             _("That's not the address of a room"));
+    return;
+  }
+
+  CHATTY_DEBUG (room, "Joining room");
+  cm_client_join_room_via_async (self->cm_client, room, via, NULL,
+                                 ma_account_join_room_cb,
+                                 g_steal_pointer (&task));
+}
+
+/**
+ * chatty_ma_account_join_room_finish:
+ * @self: A #ChattyMaAccount
+ * @result: A #GAsyncResult
+ * @error: (nullable): A #GError
+ *
+ * Returns: (transfer full): The chat of the room or %NULL
+ * on error.
+ */
+ChattyChat *
+chatty_ma_account_join_room_finish (ChattyMaAccount  *self,
+                                    GAsyncResult     *result,
+                                    GError          **error)
+{
+  g_return_val_if_fail (CHATTY_IS_MA_ACCOUNT (self), NULL);
+  g_return_val_if_fail (g_task_is_valid (result, self), NULL);
+
+  return g_task_propagate_pointer (G_TASK (result), error);
+}
+
+static void
+ma_account_direct_chat_ready_cb (GObject      *object,
+                                 GAsyncResult *result,
+                                 gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  g_autoptr(ChattyChat) chat = NULL;
+  GError *error = NULL;
+
+  chat = g_task_propagate_pointer (G_TASK (result), &error);
+  if (error) {
+    g_task_return_error (task, error);
+    return;
+  }
+
+  chatty_manager_open_chat (chatty_manager_get_default (), chat);
+  g_task_return_boolean (task, TRUE);
+}
+
+static void
+ma_account_start_direct_chat_cb (GObject      *object,
+                                 GAsyncResult *result,
+                                 gpointer      user_data)
+{
+  g_autoptr(GTask) task = user_data;
+  g_autoptr(GTask) wait_task = NULL;
+  g_autofree char *room_id = NULL;
+  ChattyMaAccount *self = g_task_get_source_object (task);
+  GError *error = NULL;
+
+  room_id = cm_client_start_direct_chat_finish (CM_CLIENT (object), result, &error);
+  if (error) {
+    g_task_return_error (task, error);
+    return;
+  }
+
+  wait_task = g_task_new (self, NULL, ma_account_direct_chat_ready_cb, g_object_ref (task));
+  ma_account_wait_for_chat (self, wait_task, room_id);
+}
+
+static void
+chatty_ma_account_start_direct_chat_async (ChattyAccount       *account,
+                                           GPtrArray           *buddies,
+                                           GAsyncReadyCallback  callback,
+                                           gpointer             user_data)
+{
+  ChattyMaAccount *self = (ChattyMaAccount *)account;
+  g_autoptr(GPtrArray) buddy_list = buddies;
+  g_autoptr(GTask) task = NULL;
+  g_autofree char *user_id = NULL;
+  GListModel *model;
+
+  g_assert (CHATTY_IS_MA_ACCOUNT (self));
+
+  task = g_task_new (self, NULL, callback, user_data);
+  g_task_set_source_tag (task, chatty_ma_account_start_direct_chat_async);
+
+  if (buddy_list && buddy_list->len == 1)
+    user_id = chatty_utils_parse_matrix_id (buddy_list->pdata[0], NULL);
+
+  if (!user_id || *user_id != '@') {
+    g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                             _("That's not the address of a person"));
+    return;
+  }
+
+  /* Not all clients mark their chats as direct, so the server may not
+   * know about one that we take for it */
+  model = G_LIST_MODEL (self->direct_chats);
+  for (guint i = 0; i < g_list_model_get_n_items (model); i++) {
+    g_autoptr(ChattyChat) chat = g_list_model_get_item (model, i);
+    ChattyItem *other = chatty_ma_chat_get_other_buddy (CHATTY_MA_CHAT (chat));
+
+    if (other && g_strcmp0 (chatty_item_get_username (other), user_id) == 0) {
+      chatty_manager_open_chat (chatty_manager_get_default (), chat);
+      g_task_return_boolean (task, TRUE);
+      return;
+    }
+  }
+
+  CHATTY_DEBUG (user_id, "Starting chat with");
+  cm_client_start_direct_chat_async (self->cm_client, user_id, NULL,
+                                     ma_account_start_direct_chat_cb,
+                                     g_steal_pointer (&task));
+}
+
+static gboolean
+chatty_ma_account_start_direct_chat_finish (ChattyAccount  *account,
+                                            GAsyncResult   *result,
+                                            GError        **error)
+{
+  g_assert (CHATTY_IS_MA_ACCOUNT (account));
+  g_assert (G_IS_TASK (result));
+
+  return g_task_propagate_boolean (G_TASK (result), error);
+}
+
 static ChattyProtocol
 chatty_ma_account_get_protocols (ChattyItem *item)
 {
@@ -505,6 +809,8 @@ chatty_ma_account_class_init (ChattyMaAccountClass *klass)
   account_class->get_remember_password = chatty_ma_account_get_remember_password;
   account_class->get_device_fp = chatty_ma_account_get_device_fp;
   account_class->leave_chat_async = chatty_ma_account_leave_chat_async;
+  account_class->start_direct_chat_async = chatty_ma_account_start_direct_chat_async;
+  account_class->start_direct_chat_finish = chatty_ma_account_start_direct_chat_finish;
 }
 
 static void

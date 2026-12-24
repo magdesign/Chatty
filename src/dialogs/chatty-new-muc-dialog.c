@@ -17,6 +17,7 @@
 #include "chatty-window.h"
 #include "chatty-utils.h"
 #include "chatty-manager.h"
+#include "chatty-ma-account.h"
 #include "chatty-xmpp-account.h"
 #include "chatty-new-muc-dialog.h"
 
@@ -28,6 +29,9 @@ struct _ChattyNewMucDialog
   GtkWidget *accounts_list;
   GtkWidget *button_join_chat;
   GtkWidget *entry_group_chat_id;
+  GtkWidget *label_group_chat_room_alias;
+  GtkWidget *label_group_chat_user_alias;
+  GtkWidget *label_pw;
   GtkWidget *entry_group_chat_room_alias;
   GtkWidget *entry_group_chat_user_alias;
   GtkWidget *entry_group_chat_pw;
@@ -59,7 +63,10 @@ muc_dialog_join_room_cb (GObject      *object,
 
   g_assert (CHATTY_IS_NEW_MUC_DIALOG (self));
 
-  chat = chatty_xmpp_account_join_room_finish (CHATTY_XMPP_ACCOUNT (object), result, &error);
+  if (CHATTY_IS_MA_ACCOUNT (object))
+    chat = chatty_ma_account_join_room_finish (CHATTY_MA_ACCOUNT (object), result, &error);
+  else
+    chat = chatty_xmpp_account_join_room_finish (CHATTY_XMPP_ACCOUNT (object), result, &error);
 
   if (error) {
     AdwDialog *dialog;
@@ -87,6 +94,15 @@ button_join_chat_clicked_cb (ChattyNewMucDialog *self)
 {
   g_assert (CHATTY_IS_NEW_MUC_DIALOG (self));
 
+  if (CHATTY_IS_MA_ACCOUNT (self->selected_account)) {
+    gtk_widget_set_sensitive (GTK_WIDGET (self), FALSE);
+    chatty_ma_account_join_room_async (CHATTY_MA_ACCOUNT (self->selected_account),
+                                       gtk_editable_get_text (GTK_EDITABLE (self->entry_group_chat_id)),
+                                       muc_dialog_join_room_cb,
+                                       g_object_ref (self));
+    return;
+  }
+
   if (!CHATTY_IS_XMPP_ACCOUNT (self->selected_account)) {
     gtk_window_destroy (GTK_WINDOW (self));
     return;
@@ -113,10 +129,16 @@ chat_name_changed_cb (ChattyNewMucDialog *self)
 
   name = gtk_editable_get_text (GTK_EDITABLE (self->entry_group_chat_id));
 
-  /* Group chats have addresses like users: room@conference.example.com */
-  valid = self->selected_account &&
-    chatty_utils_username_is_valid (name, CHATTY_PROTOCOL_XMPP) == CHATTY_PROTOCOL_XMPP &&
-    !chatty_account_buddy_exists (self->selected_account, name);
+  if (CHATTY_IS_MA_ACCOUNT (self->selected_account)) {
+    g_autofree char *room = chatty_utils_parse_matrix_id (name, NULL);
+
+    valid = room && *room != '@';
+  } else {
+    /* Group chats have addresses like users: room@conference.example.com */
+    valid = self->selected_account &&
+      chatty_utils_username_is_valid (name, CHATTY_PROTOCOL_XMPP) == CHATTY_PROTOCOL_XMPP &&
+      !chatty_account_buddy_exists (self->selected_account, name);
+  }
   gtk_widget_set_sensitive (self->button_join_chat, valid);
 }
 
@@ -128,6 +150,7 @@ account_list_row_activated_cb (ChattyNewMucDialog *self,
 {
   ChattyAccount *account;
   GtkWidget       *prefix_radio;
+  gboolean         is_matrix;
 
   g_assert (CHATTY_IS_NEW_MUC_DIALOG(self));
 
@@ -137,6 +160,18 @@ account_list_row_activated_cb (ChattyNewMucDialog *self,
   self->selected_account = account;
 
   gtk_check_button_set_active (GTK_CHECK_BUTTON (prefix_radio), TRUE);
+
+  /* Matrix rooms have nothing but an address */
+  is_matrix = CHATTY_IS_MA_ACCOUNT (account);
+  gtk_widget_set_visible (self->label_group_chat_room_alias, !is_matrix);
+  gtk_widget_set_visible (self->entry_group_chat_room_alias, !is_matrix);
+  gtk_widget_set_visible (self->label_group_chat_user_alias, !is_matrix);
+  gtk_widget_set_visible (self->entry_group_chat_user_alias, !is_matrix);
+  gtk_widget_set_visible (self->label_pw, !is_matrix);
+  gtk_widget_set_visible (self->entry_group_chat_pw, !is_matrix);
+  gtk_entry_set_placeholder_text (GTK_ENTRY (self->entry_group_chat_id),
+                                  is_matrix ? "#room:example.org" : "room@conference.example.org");
+  chat_name_changed_cb (self);
 }
 
 
@@ -181,13 +216,13 @@ chatty_new_muc_populate_account_list (ChattyNewMucDialog *self)
   accounts = chatty_manager_get_accounts (chatty_manager_get_default ());
   n_items = g_list_model_get_n_items (accounts);
 
-  /* Group chats can be joined with connected XMPP accounts */
+  /* Group chats can be joined with connected Matrix and XMPP accounts */
   for (guint i = 0; i < n_items; i++) {
     g_autoptr(ChattyAccount) account = NULL;
 
     account = g_list_model_get_item (accounts, i);
 
-    if (!CHATTY_IS_XMPP_ACCOUNT (account) ||
+    if ((!CHATTY_IS_XMPP_ACCOUNT (account) && !CHATTY_IS_MA_ACCOUNT (account)) ||
         chatty_account_get_status (account) != CHATTY_CONNECTED)
       continue;
 
@@ -219,6 +254,9 @@ chatty_new_muc_dialog_class_init (ChattyNewMucDialogClass *klass)
   gtk_widget_class_bind_template_child (widget_class, ChattyNewMucDialog, accounts_list);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewMucDialog, button_join_chat);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewMucDialog, entry_group_chat_id);
+  gtk_widget_class_bind_template_child (widget_class, ChattyNewMucDialog, label_group_chat_room_alias);
+  gtk_widget_class_bind_template_child (widget_class, ChattyNewMucDialog, label_group_chat_user_alias);
+  gtk_widget_class_bind_template_child (widget_class, ChattyNewMucDialog, label_pw);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewMucDialog, entry_group_chat_room_alias);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewMucDialog, entry_group_chat_user_alias);
   gtk_widget_class_bind_template_child (widget_class, ChattyNewMucDialog, entry_group_chat_pw);

@@ -604,6 +604,8 @@ chatty_pgp_get_pub_fingerprint (const char *signing_id,
   g_autoptr(GFile) fingerprint_file = NULL;
   g_autofree char *system_args = NULL;
   g_autofree char *file_contents = NULL;
+  g_autofree char *quoted_id = NULL;
+  g_autofree char *quoted_path = NULL;
   gsize content_length = 0;
   const char *gpg_exec = NULL;
   char **fpr_tokens = NULL;
@@ -620,7 +622,13 @@ chatty_pgp_get_pub_fingerprint (const char *signing_id,
   unlink (path);
 
   /* https://devhints.io/gnupg */
-  system_args = g_strdup_printf ("%s --with-colons --list-keys %s > %s", gpg_exec, signing_id, path);
+  if (!signing_id || !*signing_id)
+    return NULL;
+
+  /* The ID is entered by the user, it must not be taken for a command */
+  quoted_id = g_shell_quote (signing_id);
+  quoted_path = g_shell_quote (path);
+  system_args = g_strdup_printf ("%s --with-colons --list-keys -- %s > %s", gpg_exec, quoted_id, quoted_path);
   success = system (system_args);
 
   if (success != 0) {
@@ -689,13 +697,15 @@ chatty_pgp_get_pub_key (const char *signing_id,
   g_autofree char *path = NULL;
   g_autofree char *directory = NULL;
   g_autofree char *random_file_name = NULL;
+  g_autofree char *quoted_id = NULL;
+  g_autofree char *quoted_path = NULL;
   const char *gpg_exec = NULL;
   int return_code = 0;
 
   if (!signing_id || !*signing_id)
     return NULL;
 
-  if (save_directory || *save_directory)
+  if (save_directory && *save_directory)
     directory = g_strdup (save_directory);
   else
     directory = chatty_pgp_get_tmp_dir ();
@@ -715,7 +725,9 @@ chatty_pgp_get_pub_key (const char *signing_id,
   if (!gpg_exec || !*gpg_exec)
     return NULL;
 
-  system_args = g_strdup_printf ("%s --armor --output %s --export %s", gpg_exec, path, signing_id);
+  quoted_id = g_shell_quote (signing_id);
+  quoted_path = g_shell_quote (path);
+  system_args = g_strdup_printf ("%s --armor --output %s --export -- %s", gpg_exec, quoted_path, quoted_id);
   return_code = system (system_args);
 
   if (return_code != 0) {
@@ -740,8 +752,9 @@ pgp_create_key (GTask        *task,
   g_autofree char *options = NULL;
   g_autofree char *system_args = NULL;
   g_autofree char *pretty_fingerprint = NULL;
+  g_autofree char *quoted_path = NULL;
   g_autoptr(GFile) text_file = NULL;
-  GFileIOStream *iostream;
+  g_autoptr(GFileIOStream) iostream = NULL;
   gboolean success = FALSE;
   GError *error = NULL;
 
@@ -762,7 +775,6 @@ pgp_create_key (GTask        *task,
     g_warning ("Error creating Temp file: %s", error->message);
     g_error_free (error);
 
-    g_task_return_boolean (task, FALSE);
     return;
   }
 
@@ -774,18 +786,17 @@ pgp_create_key (GTask        *task,
                g_file_peek_path (text_file), error->message);
     g_error_free (error);
 
-    g_task_return_boolean (task, FALSE);
     return;
   }
 
   /* https://devhints.io/gnupg */
-  system_args = g_strdup_printf ("gpg --batch --generate-key %s", g_file_peek_path (text_file));
+  quoted_path = g_shell_quote (g_file_peek_path (text_file));
+  system_args = g_strdup_printf ("gpg --batch --generate-key %s", quoted_path);
   success = system (system_args);
 
   if (success != 0) {
     g_warning ("Error Creating Key: %d", success);
     g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "Error Creating Key in gpg %d", success);
-    g_task_return_boolean (task, FALSE);
     return;
   }
 
@@ -796,7 +807,6 @@ pgp_create_key (GTask        *task,
     g_warning ("Failed to write to file %s: %s",
                g_file_peek_path (text_file), error->message);
     g_error_free (error);
-    g_task_return_boolean (task, FALSE);
 
     return;
   }

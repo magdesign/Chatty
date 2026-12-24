@@ -1,0 +1,1098 @@
+From bac05466ecd27f98825a7e296c311c6188410468 Mon Sep 17 00:00:00 2001
+From: magdesign <magdesign@cock.li>
+Date: Thu, 24 Dec 2026 14:47:22 +0200
+Subject: [PATCH] Start direct chats, join rooms by alias, and give keys to
+ invited users
+
+Add cm_client_start_direct_chat_async(), which uses the direct chat with a
+user if there's one, or creates an encrypted room, invites the user and
+adds it to m.direct. The list of the others in m.direct is kept, it's not
+touched if it couldn't be loaded.
+
+Rooms couldn't be joined by alias, as what follows the '#' wasn't sent.
+Escape it, tell the id of the room that was joined, and accept a server
+to join through.
+
+Give the keys to users who are invited too, if the history visibility of
+the room lets them read what's written before they join. They never could
+read that otherwise.
+
+m.direct arrives again with every new direct chat. Don't replace the names
+of the people in all others with their addresses then.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/cm-client.c                 | 478 +++++++++++++++++++++++++++++++-
+ src/cm-client.h                 |  16 ++
+ src/cm-room-private.h           |   3 +
+ src/cm-room.c                   | 252 ++++++++++++++---
+ src/events/cm-room-event-list.c |   9 +-
+ tests/room.c                    |  76 +++++
+ 6 files changed, 775 insertions(+), 59 deletions(-)
+
+diff --git a/src/cm-client.c b/src/cm-client.c
+index bea2e5e..b643f7c 100644
+--- a/src/cm-client.c
++++ b/src/cm-client.c
+@@ -1866,6 +1866,10 @@ cm_client_get_ed25519_key (CmClient *self)
+   return NULL;
+ }
+ 
++static CmRoom *client_find_room (CmClient   *self,
++                                 const char *room_id,
++                                 GListStore *rooms);
++
+ static void
+ client_join_room_cb (GObject      *obj,
+                      GAsyncResult *result,
+@@ -1878,30 +1882,39 @@ client_join_room_cb (GObject      *obj,
+   object = g_task_propagate_pointer (G_TASK (result), &error);
+ 
+   if (error)
+-    g_task_return_error (task, error);
+-  else
+-    g_task_return_boolean (task, TRUE);
++    {
++      g_task_return_error (task, error);
++      return;
++    }
++
++  g_task_set_task_data (task, cm_utils_json_object_dup_string (object, "room_id"), g_free);
++  g_task_return_boolean (task, TRUE);
+ }
+ 
+ /**
+- * cm_client_join_room_async:
++ * cm_client_join_room_via_async:
+  * @self: The client
+  * @id_or_alias: The id or alias of the room to join
++ * @via: (nullable): A server that is in the room
+  * @cancellable: (nullable): Optional #GCancellable object, %NULL to ignore.
+  * @callback: The callback to invoke
+  * @user_data: (nullable): The user data for @callback.
+  *
+- * Tries to join a room by it's room id.
++ * Tries to join a room by its id or alias. The server of the user can only
++ * find rooms it isn't in by their id if @via is given.
+  *
+  * Run [method@Client.join_room_finish] to get the result.
+  */
+ void
+-cm_client_join_room_async (CmClient            *self,
+-                           const char          *id_or_alias,
+-                           GCancellable        *cancellable,
+-                           GAsyncReadyCallback  callback,
+-                           gpointer             user_data)
+-{
++cm_client_join_room_via_async (CmClient            *self,
++                               const char          *id_or_alias,
++                               const char          *via,
++                               GCancellable        *cancellable,
++                               GAsyncReadyCallback  callback,
++                               gpointer             user_data)
++{
++  g_autoptr(GHashTable) query = NULL;
++  g_autofree char *escaped = NULL;
+   g_autofree char *uri = NULL;
+   GTask *task;
+ 
+@@ -1913,16 +1926,68 @@ cm_client_join_room_async (CmClient            *self,
+   if (!cancellable)
+     cancellable = self->cancellable;
+ 
++  if (via && *via)
++    {
++      query = g_hash_table_new (g_str_hash, g_str_equal);
++      g_hash_table_insert (query, (gpointer) "via", (gpointer) via);
++      /* The name of it before Matrix 1.12 */
++      g_hash_table_insert (query, (gpointer) "server_name", (gpointer) via);
++    }
++
+   task = g_task_new (self, cancellable, callback, user_data);
+   g_task_set_source_tag (task, cm_client_join_room_async);
+-  uri = g_strconcat ("/_matrix/client/v3/join/", id_or_alias, NULL);
++  /* What follows a '#' wouldn't be sent */
++  escaped = g_uri_escape_string (id_or_alias, NULL, FALSE);
++  uri = g_strconcat ("/_matrix/client/v3/join/", escaped, NULL);
+   cm_net_send_data_async (self->cm_net, 2, NULL, 0,
+-                          uri, SOUP_METHOD_POST, NULL,
++                          uri, SOUP_METHOD_POST, query,
+                           cancellable,
+                           client_join_room_cb,
+                           task);
+ }
+ 
++/**
++ * cm_client_join_room_async:
++ * @self: The client
++ * @id_or_alias: The id or alias of the room to join
++ * @cancellable: (nullable): Optional #GCancellable object, %NULL to ignore.
++ * @callback: The callback to invoke
++ * @user_data: (nullable): The user data for @callback.
++ *
++ * Tries to join a room by its id or alias.
++ *
++ * Run [method@Client.join_room_finish] to get the result.
++ */
++void
++cm_client_join_room_async (CmClient            *self,
++                           const char          *id_or_alias,
++                           GCancellable        *cancellable,
++                           GAsyncReadyCallback  callback,
++                           gpointer             user_data)
++{
++  cm_client_join_room_via_async (self, id_or_alias, NULL, cancellable, callback, user_data);
++}
++
++/**
++ * cm_client_join_room_get_room_id:
++ * @self: The client
++ * @result: The #GAsyncResult passed to your callback
++ *
++ * Get the id of the room that was joined, as only the server knows which
++ * room an alias is for.
++ *
++ * Returns: (nullable): The id of the room if it was joined
++ */
++const char *
++cm_client_join_room_get_room_id (CmClient     *self,
++                                 GAsyncResult *result)
++{
++  g_return_val_if_fail (CM_IS_CLIENT (self), NULL);
++  g_return_val_if_fail (g_task_is_valid (result, self), NULL);
++
++  return g_task_get_task_data (G_TASK (result));
++}
++
+ /**
+  * cm_client_join_room_finish:
+  * @self: The client
+@@ -2001,6 +2066,389 @@ cm_client_join_room_sync (CmClient   *self,
+   return success;
+ }
+ 
++typedef struct {
++  char      *user_id;
++  /* The chats with the user the server knows of */
++  GPtrArray *room_ids;
++  char      *room_id;
++} DirectChatData;
++
++static void
++direct_chat_data_free (gpointer user_data)
++{
++  DirectChatData *data = user_data;
++
++  g_free (data->user_id);
++  g_free (data->room_id);
++  g_ptr_array_unref (data->room_ids);
++  g_free (data);
++}
++
++static char *
++client_get_direct_uri (CmClient *self)
++{
++  g_autofree char *user_id = NULL;
++
++  user_id = g_uri_escape_string (cm_client_get_user_id (self), NULL, FALSE);
++
++  return g_strconcat ("/_matrix/client/v3/user/", user_id, "/account_data/m.direct", NULL);
++}
++
++/* The error is one the server told, it's not that we didn't get an answer */
++static gboolean
++error_is_from_server (GError *error)
++{
++  return error && error->domain == CM_ERROR && error->code > 0 &&
++    error->code != CM_ERROR_LIMIT_EXCEEDED &&
++    error->code != CM_ERROR_UNKNOWN_TOKEN;
++}
++
++static void
++direct_chat_set_direct_cb (GObject      *object,
++                           GAsyncResult *result,
++                           gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  g_autoptr(JsonObject) root = NULL;
++  g_autoptr(GError) error = NULL;
++  DirectChatData *data = g_task_get_task_data (task);
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++  if (error)
++    g_warning ("Failed to mark the new chat as direct: %s", error->message);
++
++  /* The chat works without that */
++  g_task_return_pointer (task, g_steal_pointer (&data->room_id), g_free);
++}
++
++static void
++direct_chat_get_direct_cb (GObject      *object,
++                           GAsyncResult *result,
++                           gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  g_autoptr(JsonObject) root = NULL;
++  g_autoptr(GError) error = NULL;
++  g_autofree char *uri = NULL;
++  CmClient *self = g_task_get_source_object (task);
++  DirectChatData *data = g_task_get_task_data (task);
++  JsonArray *rooms;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++
++  /* The list can only be replaced as a whole. Never do that without knowing
++   * what's in it, all other chats would be gone from it. */
++  if (error && !g_error_matches (error, CM_ERROR, CM_ERROR_NOT_FOUND))
++    {
++      g_warning ("Failed to mark the new chat as direct: %s", error->message);
++      g_task_return_pointer (task, g_steal_pointer (&data->room_id), g_free);
++      return;
++    }
++
++  if (!root)
++    root = json_object_new ();
++
++  rooms = cm_utils_json_object_get_array (root, data->user_id);
++  if (!rooms)
++    {
++      rooms = json_array_new ();
++      json_object_set_array_member (root, data->user_id, rooms);
++    }
++  json_array_add_string_element (rooms, data->room_id);
++
++  uri = client_get_direct_uri (self);
++  cm_net_send_json_async (self->cm_net, 1, g_steal_pointer (&root), uri, SOUP_METHOD_PUT,
++                          NULL, g_task_get_cancellable (task),
++                          direct_chat_set_direct_cb,
++                          g_object_ref (task));
++}
++
++static void
++direct_chat_create_cb (GObject      *object,
++                       GAsyncResult *result,
++                       gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  g_autoptr(JsonObject) root = NULL;
++  g_autofree char *uri = NULL;
++  CmClient *self = g_task_get_source_object (task);
++  DirectChatData *data = g_task_get_task_data (task);
++  GError *error = NULL;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++  if (error)
++    {
++      g_task_return_error (task, error);
++      return;
++    }
++
++  data->room_id = cm_utils_json_object_dup_string (root, "room_id");
++  if (!data->room_id)
++    {
++      g_task_return_new_error (task, CM_ERROR, CM_ERROR_BAD_JSON,
++                               "The server didn't tell the ID of the new room");
++      return;
++    }
++
++  /* It may have changed since we asked the last time */
++  uri = client_get_direct_uri (self);
++  cm_net_send_json_async (self->cm_net, 1, NULL, uri, SOUP_METHOD_GET,
++                          NULL, g_task_get_cancellable (task),
++                          direct_chat_get_direct_cb,
++                          g_object_ref (task));
++}
++
++static void
++direct_chat_profile_cb (GObject      *object,
++                        GAsyncResult *result,
++                        gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  g_autoptr(JsonObject) root = NULL;
++  CmClient *self = g_task_get_source_object (task);
++  DirectChatData *data = g_task_get_task_data (task);
++  JsonObject *room, *event, *content;
++  JsonArray *invite, *state;
++  GError *error = NULL;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++
++  /* Servers invite users that don't exist without complaining. Synapse has
++   * no error code of its own for its users, and if the server of the user
++   * can't be reached the invitation doesn't arrive either. */
++  if (g_error_matches (error, CM_ERROR, CM_ERROR_NOT_FOUND) ||
++      g_error_matches (error, CM_ERROR, CM_ERROR_UNKNOWN))
++    {
++      g_clear_error (&error);
++      g_task_return_new_error (task, CM_ERROR, CM_ERROR_NOT_FOUND,
++                               "Can't find the user %s", data->user_id);
++      return;
++    }
++
++  /* Some servers don't tell about their users, that's fine */
++  if (error && !error_is_from_server (error))
++    {
++      g_task_return_error (task, error);
++      return;
++    }
++  g_clear_error (&error);
++
++  content = json_object_new ();
++  json_object_set_string_member (content, "algorithm", ALGORITHM_MEGOLM);
++  event = json_object_new ();
++  json_object_set_string_member (event, "type", "m.room.encryption");
++  json_object_set_string_member (event, "state_key", "");
++  json_object_set_object_member (event, "content", content);
++  state = json_array_new ();
++  json_array_add_object_element (state, event);
++
++  invite = json_array_new ();
++  json_array_add_string_element (invite, data->user_id);
++
++  room = json_object_new ();
++  json_object_set_string_member (room, "preset", "trusted_private_chat");
++  json_object_set_string_member (room, "visibility", "private");
++  json_object_set_boolean_member (room, "is_direct", TRUE);
++  json_object_set_array_member (room, "invite", invite);
++  json_object_set_array_member (room, "initial_state", state);
++
++  cm_net_send_json_async (self->cm_net, 2, room,
++                          "/_matrix/client/v3/createRoom", SOUP_METHOD_POST,
++                          NULL, g_task_get_cancellable (task),
++                          direct_chat_create_cb,
++                          g_object_ref (task));
++}
++
++static void direct_chat_check_next_room (GTask *task);
++
++static void
++direct_chat_member_cb (GObject      *object,
++                       GAsyncResult *result,
++                       gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  g_autoptr(JsonObject) root = NULL;
++  DirectChatData *data = g_task_get_task_data (task);
++  const char *membership;
++  GError *error = NULL;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++  if (error && !error_is_from_server (error))
++    {
++      g_task_return_error (task, error);
++      return;
++    }
++  g_clear_error (&error);
++
++  membership = root ? cm_utils_json_object_get_string (root, "membership") : NULL;
++  if (g_strcmp0 (membership, "join") == 0 || g_strcmp0 (membership, "invite") == 0)
++    {
++      g_task_return_pointer (task, g_strdup (data->room_ids->pdata[0]), g_free);
++      return;
++    }
++
++  g_ptr_array_remove_index (data->room_ids, 0);
++  direct_chat_check_next_room (task);
++}
++
++/* Look for a chat the user is still in, and create one if there's none */
++static void
++direct_chat_check_next_room (GTask *task)
++{
++  CmClient *self = g_task_get_source_object (task);
++  DirectChatData *data = g_task_get_task_data (task);
++  g_autofree char *user_id = NULL;
++  g_autofree char *uri = NULL;
++
++  user_id = g_uri_escape_string (data->user_id, NULL, FALSE);
++
++  if (data->room_ids->len)
++    {
++      g_autofree char *room_id = NULL;
++
++      room_id = g_uri_escape_string (data->room_ids->pdata[0], NULL, FALSE);
++      uri = g_strconcat ("/_matrix/client/v3/rooms/", room_id,
++                         "/state/m.room.member/", user_id, NULL);
++      cm_net_send_json_async (self->cm_net, 1, NULL, uri, SOUP_METHOD_GET,
++                              NULL, g_task_get_cancellable (task),
++                              direct_chat_member_cb,
++                              g_object_ref (task));
++      return;
++    }
++
++  uri = g_strconcat ("/_matrix/client/v3/profile/", user_id, NULL);
++  cm_net_send_json_async (self->cm_net, 1, NULL, uri, SOUP_METHOD_GET,
++                          NULL, g_task_get_cancellable (task),
++                          direct_chat_profile_cb,
++                          g_object_ref (task));
++}
++
++static void
++direct_chat_find_cb (GObject      *object,
++                     GAsyncResult *result,
++                     gpointer      user_data)
++{
++  g_autoptr(GTask) task = user_data;
++  g_autoptr(JsonObject) root = NULL;
++  CmClient *self = g_task_get_source_object (task);
++  DirectChatData *data = g_task_get_task_data (task);
++  JsonArray *rooms = NULL;
++  GError *error = NULL;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++  if (error && !g_error_matches (error, CM_ERROR, CM_ERROR_NOT_FOUND))
++    {
++      g_task_return_error (task, error);
++      return;
++    }
++  g_clear_error (&error);
++
++  if (root)
++    rooms = cm_utils_json_object_get_array (root, data->user_id);
++
++  for (guint i = 0; rooms && i < json_array_get_length (rooms); i++)
++    {
++      JsonNode *node = json_array_get_element (rooms, i);
++      const char *room_id;
++
++      if (!JSON_NODE_HOLDS_VALUE (node) ||
++          json_node_get_value_type (node) != G_TYPE_STRING)
++        continue;
++
++      /* Rooms the user left stay in the list */
++      room_id = json_node_get_string (node);
++      if (room_id && *room_id && client_find_room (self, room_id, self->joined_rooms))
++        g_ptr_array_add (data->room_ids, g_strdup (room_id));
++    }
++
++  direct_chat_check_next_room (task);
++}
++
++/**
++ * cm_client_start_direct_chat_async:
++ * @self: The client
++ * @user_id: The ID of the user to chat with
++ * @cancellable: (nullable): Optional #GCancellable object, %NULL to ignore.
++ * @callback: The callback to invoke
++ * @user_data: (nullable): The user data for @callback.
++ *
++ * Start a chat with @user_id. If there's a direct chat with them already
++ * that one is used. Otherwise a room is created, which is encrypted from the
++ * start, and @user_id is invited.
++ *
++ * The room is in cm_client_get_joined_rooms() after the next sync.
++ *
++ * Run [method@Client.start_direct_chat_finish] to get the result.
++ */
++void
++cm_client_start_direct_chat_async (CmClient            *self,
++                                   const char          *user_id,
++                                   GCancellable        *cancellable,
++                                   GAsyncReadyCallback  callback,
++                                   gpointer             user_data)
++{
++  g_autoptr(GTask) task = NULL;
++  g_autofree char *uri = NULL;
++  DirectChatData *data;
++
++  g_return_if_fail (CM_IS_CLIENT (self));
++  g_return_if_fail (user_id && *user_id == '@');
++  g_return_if_fail (!cancellable || G_IS_CANCELLABLE (cancellable));
++
++  if (!cancellable)
++    cancellable = self->cancellable;
++
++  task = g_task_new (self, cancellable, callback, user_data);
++  g_task_set_source_tag (task, cm_client_start_direct_chat_async);
++
++  if (!cm_client_get_user_id (self) || !cm_client_get_logged_in (self))
++    {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED,
++                               "The account isn't connected");
++      return;
++    }
++
++  if (g_strcmp0 (user_id, cm_client_get_user_id (self)) == 0)
++    {
++      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
++                               "That's your own address");
++      return;
++    }
++
++  data = g_new0 (DirectChatData, 1);
++  data->user_id = g_strdup (user_id);
++  data->room_ids = g_ptr_array_new_with_free_func (g_free);
++  g_task_set_task_data (task, data, direct_chat_data_free);
++
++  uri = client_get_direct_uri (self);
++  cm_net_send_json_async (self->cm_net, 1, NULL, uri, SOUP_METHOD_GET,
++                          NULL, cancellable,
++                          direct_chat_find_cb,
++                          g_object_ref (task));
++}
++
++/**
++ * cm_client_start_direct_chat_finish:
++ * @self: The client
++ * @result: The #GAsyncResult passed to your callback
++ * @error: The return location for a recoverable error.
++ *
++ * Finishes an asynchronous operation started with
++ * [method@Client.start_direct_chat_async].
++ *
++ * Returns: (transfer full): The ID of the room, or %NULL on error
++ */
++char *
++cm_client_start_direct_chat_finish (CmClient      *self,
++                                    GAsyncResult  *result,
++                                    GError       **error)
++{
++  g_return_val_if_fail (CM_IS_CLIENT (self), NULL);
++  g_return_val_if_fail (g_task_is_valid (result, self), NULL);
++
++  return g_task_propagate_pointer (G_TASK (result), error);
++}
++
+ /**
+  * cm_client_get_homeserver_async:
+  * @self: The client
+@@ -2493,7 +2941,9 @@ parse_direct_rooms (CmClient   *self,
+ 
+           if (room)
+             {
+-              cm_room_set_generated_name (room, user_id->data);
++              /* The list comes again with every new chat, keep the names
++               * of the people in the others */
++              cm_room_set_fallback_name (room, user_id->data);
+               cm_room_set_is_direct (room, TRUE);
+ 
+               continue;
+diff --git a/src/cm-client.h b/src/cm-client.h
+index 9d2862d..d2d8dfe 100644
+--- a/src/cm-client.h
++++ b/src/cm-client.h
+@@ -88,12 +88,28 @@ void          cm_client_join_room_async               (CmClient            *self
+                                                        GCancellable        *cancellable,
+                                                        GAsyncReadyCallback  callback,
+                                                        gpointer             user_data);
++void          cm_client_join_room_via_async           (CmClient            *self,
++                                                       const char          *id_or_alias,
++                                                       const char          *via,
++                                                       GCancellable        *cancellable,
++                                                       GAsyncReadyCallback  callback,
++                                                       gpointer             user_data);
++const char   *cm_client_join_room_get_room_id         (CmClient            *self,
++                                                       GAsyncResult        *result);
+ gboolean      cm_client_join_room_finish              (CmClient            *self,
+                                                        GAsyncResult        *result,
+                                                        GError             **error);
+ gboolean      cm_client_join_room_sync                (CmClient            *self,
+                                                        const char          *id_or_alias,
+                                                        GError             **error);
++void          cm_client_start_direct_chat_async       (CmClient            *self,
++                                                       const char          *user_id,
++                                                       GCancellable        *cancellable,
++                                                       GAsyncReadyCallback  callback,
++                                                       gpointer             user_data);
++char         *cm_client_start_direct_chat_finish      (CmClient            *self,
++                                                       GAsyncResult        *result,
++                                                       GError             **error);
+ void          cm_client_get_homeserver_async          (CmClient            *self,
+                                                        GCancellable        *cancellable,
+                                                        GAsyncReadyCallback  callback,
+diff --git a/src/cm-room-private.h b/src/cm-room-private.h
+index e57797d..b1e2276 100644
+--- a/src/cm-room-private.h
++++ b/src/cm-room-private.h
+@@ -47,6 +47,9 @@ void          cm_room_set_name                     (CmRoom              *self,
+                                                     const char          *name);
+ void          cm_room_set_generated_name           (CmRoom              *self,
+                                                     const char          *name);
++void          cm_room_history_visibility_changed   (CmRoom              *self);
++void          cm_room_set_fallback_name            (CmRoom              *self,
++                                                    const char          *name);
+ gint64        cm_room_get_encryption_rotation_time (CmRoom              *self);
+ CmStatus      cm_room_get_status                   (CmRoom              *self);
+ void          cm_room_set_status                   (CmRoom              *self,
+diff --git a/src/cm-room.c b/src/cm-room.c
+index 948db00..45dbe11 100644
+--- a/src/cm-room.c
++++ b/src/cm-room.c
+@@ -96,6 +96,8 @@ struct _CmRoom
+   gboolean    name_loading;
+   gboolean    joined_members_loading;
+   gboolean    joined_members_loaded;
++  gboolean    invited_members_loading;
++  gboolean    invited_members_loaded;
+   gboolean    querying_keys;
+   gboolean    claiming_keys;
+   gboolean    keys_claimed;
+@@ -174,6 +176,101 @@ room_add_member (CmRoom *self,
+   g_list_store_append (self->joined_members, user);
+ }
+ 
++static void
++room_add_invited_member (CmRoom *self,
++                         CmUser *user)
++{
++  GRefString *user_id;
++
++  g_assert (CM_IS_ROOM (self));
++  g_assert (CM_IS_USER (user));
++
++  user_id = cm_user_get_id (user);
++
++  if (g_hash_table_contains (self->invited_members_table, user_id) ||
++      g_hash_table_contains (self->joined_members_table, user_id))
++    return;
++
++  /* Like for members. If they may not read it they don't get the key. */
++  if (!g_ptr_array_find (self->changed_users, user, NULL))
++    g_ptr_array_add (self->changed_users, g_object_ref (user));
++
++  g_hash_table_insert (self->invited_members_table,
++                       g_ref_string_acquire (user_id),
++                       g_object_ref (user));
++  g_list_store_append (self->invited_members, user);
++}
++
++/*
++ * Whether users who are invited may read what's written before they join.
++ * If the room doesn't tell they don't get the keys.
++ */
++static gboolean
++room_is_readable_for_invited (CmRoom *self)
++{
++  g_autoptr(JsonObject) root = NULL;
++  JsonObject *content;
++  const char *visibility;
++  CmEvent *event;
++
++  g_assert (CM_IS_ROOM (self));
++
++  event = cm_room_event_list_get_event (self->room_event, CM_M_ROOM_HISTORY_VISIBILITY);
++  if (!event)
++    return FALSE;
++
++  root = cm_event_get_json (event);
++  content = root ? cm_utils_json_object_get_object (root, "content") : NULL;
++  visibility = content ? cm_utils_json_object_get_string (content, "history_visibility") : NULL;
++
++  return g_strcmp0 (visibility, "invited") == 0 ||
++    g_strcmp0 (visibility, "shared") == 0 ||
++    g_strcmp0 (visibility, "world_readable") == 0;
++}
++
++/* Whether @user_id gets the keys to new messages */
++static gboolean
++room_is_recipient (CmRoom     *self,
++                   GRefString *user_id)
++{
++  if (g_hash_table_contains (self->joined_members_table, user_id))
++    return TRUE;
++
++  return g_hash_table_contains (self->invited_members_table, user_id) &&
++    room_is_readable_for_invited (self);
++}
++
++/* The users who get the keys to new messages */
++static GPtrArray *
++room_get_recipients (CmRoom *self)
++{
++  GPtrArray *users = g_ptr_array_new_with_free_func (g_object_unref);
++  GListModel *members = G_LIST_MODEL (self->joined_members);
++
++  for (guint i = 0; i < g_list_model_get_n_items (members); i++)
++    g_ptr_array_add (users, g_list_model_get_item (members, i));
++
++  if (!room_is_readable_for_invited (self))
++    return users;
++
++  members = G_LIST_MODEL (self->invited_members);
++  for (guint i = 0; i < g_list_model_get_n_items (members); i++)
++    g_ptr_array_add (users, g_list_model_get_item (members, i));
++
++  return users;
++}
++
++/* Ask for the devices of everybody who gets the keys again */
++static void
++room_mark_recipients_changed (CmRoom *self)
++{
++  g_autoptr(GPtrArray) users = room_get_recipients (self);
++
++  for (guint i = 0; i < users->len; i++)
++    if (!g_ptr_array_find (self->changed_users, users->pdata[i], NULL))
++      g_ptr_array_add (self->changed_users, g_object_ref (users->pdata[i]));
++}
++
+ /*
+  * Make the next message use a new key, which is given to those who are
+  * members by then.
+@@ -372,7 +469,7 @@ room_load_device_keys_cb (GObject      *object,
+         {
+           CmUser *user = pending->pdata[i];
+ 
+-          if (g_hash_table_contains (self->joined_members_table, cm_user_get_id (user)) &&
++          if (room_is_recipient (self, cm_user_get_id (user)) &&
+               !g_ptr_array_find (self->changed_users, user, NULL))
+             g_ptr_array_add (self->changed_users, g_object_ref (user));
+         }
+@@ -420,14 +517,7 @@ room_claim_keys_cb (GObject      *object,
+       g_debug ("(%p) claim keys error: %s", self, error->message);
+ 
+       /* Only those that changed are asked for again */
+-      for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->joined_members)); i++)
+-        {
+-          g_autoptr(CmUser) user = NULL;
+-
+-          user = g_list_model_get_item (G_LIST_MODEL (self->joined_members), i);
+-          if (!g_ptr_array_find (self->changed_users, user, NULL))
+-            g_ptr_array_add (self->changed_users, g_steal_pointer (&user));
+-        }
++      room_mark_recipients_changed (self);
+       self->keys_claimed = FALSE;
+       room_send_message_from_queue (self);
+     }
+@@ -475,6 +565,75 @@ room_upload_keys_cb (GObject      *object,
+     }
+ }
+ 
++static void
++room_load_invited_members_cb (GObject      *object,
++                              GAsyncResult *result,
++                              gpointer      user_data)
++{
++  g_autoptr(CmRoom) self = user_data;
++  g_autoptr(JsonObject) root = NULL;
++  g_autoptr(GError) error = NULL;
++  JsonArray *chunk = NULL;
++
++  root = g_task_propagate_pointer (G_TASK (result), &error);
++  self->invited_members_loading = FALSE;
++  g_debug ("(%p) Load invited members %s", self, CM_LOG_SUCCESS (!error));
++
++  /* If the server doesn't want to tell, only the members get the keys */
++  if (error && error->domain != CM_ERROR)
++    {
++      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        room_schedule_retry (self);
++      return;
++    }
++
++  if (root)
++    chunk = cm_utils_json_object_get_array (root, "chunk");
++
++  for (guint i = 0; chunk && i < json_array_get_length (chunk); i++)
++    {
++      g_autoptr(GRefString) user_id = NULL;
++      JsonObject *event, *content;
++      const char *id;
++      CmUser *user;
++
++      event = json_array_get_object_element (chunk, i);
++      id = cm_utils_json_object_get_string (event, "state_key");
++      content = cm_utils_json_object_get_object (event, "content");
++
++      if (!id || !content ||
++          g_strcmp0 (cm_utils_json_object_get_string (content, "membership"), "invite") != 0)
++        continue;
++
++      user_id = g_ref_string_new_intern (id);
++      user = cm_user_list_find_user (cm_client_get_user_list (self->client), user_id, TRUE);
++      room_add_invited_member (self, user);
++    }
++
++  self->invited_members_loaded = TRUE;
++  room_send_message_from_queue (self);
++}
++
++/* We aren't told again who was invited in the past */
++static void
++room_load_invited_members (CmRoom *self)
++{
++  g_autoptr(GHashTable) query = NULL;
++  g_autofree char *uri = NULL;
++
++  g_assert (CM_IS_ROOM (self));
++
++  self->invited_members_loading = TRUE;
++  g_debug ("(%p) Load invited members", self);
++
++  query = g_hash_table_new (g_str_hash, g_str_equal);
++  g_hash_table_insert (query, (gpointer) "membership", (gpointer) "invite");
++  uri = g_strconcat ("/_matrix/client/v3/rooms/", self->room_id, "/members", NULL);
++  cm_net_send_json_async (cm_client_get_net (self->client), -1, NULL, uri, SOUP_METHOD_GET,
++                          query, self->enc_cancellable, room_load_invited_members_cb,
++                          g_object_ref (self));
++}
++
+ static void
+ ensure_encryption_keys (CmRoom *self)
+ {
+@@ -489,30 +648,25 @@ ensure_encryption_keys (CmRoom *self)
+   if (!self->enc_cancellable)
+     self->enc_cancellable = g_cancellable_new ();
+ 
+-  if (self->joined_members_loading || self->querying_keys ||
+-      self->claiming_keys || self->uploading_keys)
++  if (self->joined_members_loading || self->invited_members_loading ||
++      self->querying_keys || self->claiming_keys || self->uploading_keys)
+     return;
+ 
+   user_list = cm_client_get_user_list (self->client);
+ 
+   /* Be sure to have the devices of everybody for a new key. Those that are
+    * known and didn't change aren't asked for again. */
+-  if (self->joined_members_loaded && !self->devices_checked)
++  if (self->joined_members_loaded && !self->devices_checked &&
++      (self->invited_members_loaded || !room_is_readable_for_invited (self)))
+     {
+       self->devices_checked = TRUE;
+-
+-      for (guint i = 0; i < g_list_model_get_n_items (G_LIST_MODEL (self->joined_members)); i++)
+-        {
+-          g_autoptr(CmUser) user = NULL;
+-
+-          user = g_list_model_get_item (G_LIST_MODEL (self->joined_members), i);
+-          if (!g_ptr_array_find (self->changed_users, user, NULL))
+-            g_ptr_array_add (self->changed_users, g_steal_pointer (&user));
+-        }
++      room_mark_recipients_changed (self);
+     }
+ 
+   if (!self->joined_members_loaded)
+     cm_room_load_joined_members_async (self, self->enc_cancellable, NULL, NULL);
++  else if (!self->invited_members_loaded && room_is_readable_for_invited (self))
++    room_load_invited_members (self);
+   else if (self->changed_users->len)
+     {
+       g_autoptr(GPtrArray) changed_users = NULL;
+@@ -550,21 +704,19 @@ ensure_encryption_keys (CmRoom *self)
+         }
+       else
+         {
+-          GListModel *members;
++          g_autoptr(GPtrArray) recipients = room_get_recipients (self);
+ 
+-          members = G_LIST_MODEL (self->joined_members);
+           users = table;
+ 
+           g_debug ("(%p) Has %u room users for claiming keys",
+-                   self, g_list_model_get_n_items (members));
+-          for (guint i = 0; i < g_list_model_get_n_items (members); i++)
++                   self, recipients->len);
++          for (guint i = 0; i < recipients->len; i++)
+             {
+-              g_autoptr(CmUser) user = NULL;
++              CmUser *user = recipients->pdata[i];
+               GListModel *device_list;
+               GRefString *user_id;
+               GPtrArray *devices;
+ 
+-              user = g_list_model_get_item (members, i);
+               devices = g_ptr_array_new_full (32, g_object_unref);
+               device_list = cm_user_get_devices (user);
+ 
+@@ -880,7 +1032,7 @@ room_user_changed (CmRoom     *self,
+ 
+   user_id = cm_user_get_id (user);
+ 
+-  if (!g_hash_table_contains (self->joined_members_table, user_id))
++  if (!room_is_recipient (self, user_id))
+     return;
+ 
+   CM_TRACE ("(%p) user changed, added: %u, removed: %u", self,
+@@ -889,20 +1041,10 @@ room_user_changed (CmRoom     *self,
+   /* If any device got removed, create a new key and invalidate old */
+   if (removed && removed->len)
+     {
+-      guint n_items;
+-
+       room_drop_group_key (self);
+       g_ptr_array_set_size (self->changed_users, 0);
+       g_hash_table_remove_all (self->changed_devices);
+-      n_items = g_list_model_get_n_items (G_LIST_MODEL (self->joined_members));
+-
+-      for (guint i = 0; i < n_items; i++)
+-        {
+-          CmUser *member;
+-
+-          member = g_list_model_get_item (G_LIST_MODEL (self->joined_members), i);
+-          g_ptr_array_add (self->changed_users, member);
+-        }
++      room_mark_recipients_changed (self);
+ 
+       return;
+     }
+@@ -1592,7 +1734,7 @@ cm_room_user_changed (CmRoom     *self,
+       user = changed_users->pdata[i];
+       user_id = cm_user_get_id (user);
+ 
+-      if (g_hash_table_contains (self->joined_members_table, user_id) &&
++      if (room_is_recipient (self, user_id) &&
+           !g_ptr_array_find (self->changed_users, user, NULL))
+         g_ptr_array_add (self->changed_users, g_object_ref (user));
+     }
+@@ -1668,6 +1810,31 @@ cm_room_set_generated_name (CmRoom     *self,
+   g_object_notify_by_pspec (G_OBJECT (self), properties[PROP_NAME]);
+ }
+ 
++/*
++ * Who may read the messages changed: those who are invited have to get the
++ * keys from now on, or no longer.
++ */
++void
++cm_room_history_visibility_changed (CmRoom *self)
++{
++  g_return_if_fail (CM_IS_ROOM (self));
++
++  if (cm_room_is_encrypted (self))
++    room_drop_group_key (self);
++}
++
++/* Set the name to use as long as no name can be made from the members */
++void
++cm_room_set_fallback_name (CmRoom     *self,
++                           const char *name)
++{
++  g_return_if_fail (CM_IS_ROOM (self));
++
++  if (!self->generated_name ||
++      g_strcmp0 (self->generated_name, "Empty room") == 0)
++    cm_room_set_generated_name (self, name);
++}
++
+ /* cm_room_get_encryption_rotation_time:
+  *
+  * Return the time in milliseconds after which the key
+@@ -3705,10 +3872,7 @@ cm_room_update_user (CmRoom  *self,
+           return;
+         }
+ 
+-      g_list_store_append (self->invited_members, member);
+-      g_hash_table_insert (self->invited_members_table,
+-                           g_ref_string_acquire (user_id),
+-                           g_object_ref (member));
++      room_add_invited_member (self, member);
+       self->db_save_pending = TRUE;
+ 
+       /* Clear the name so that it will be regenerated when name is requested */
+diff --git a/src/events/cm-room-event-list.c b/src/events/cm-room-event-list.c
+index db8d74e..149b423 100644
+--- a/src/events/cm-room-event-list.c
++++ b/src/events/cm-room-event-list.c
+@@ -944,7 +944,14 @@ cm_room_event_list_parse_events (CmRoomEventList *self,
+       else if (type == CM_M_ROOM_GUEST_ACCESS)
+         g_set_object (&self->guest_access_event, event);
+       else if (type == CM_M_ROOM_HISTORY_VISIBILITY)
+-        g_set_object (&self->history_visibility_event, event);
++        {
++          gboolean changed = self->history_visibility_event &&
++            self->history_visibility_event != event;
++
++          g_set_object (&self->history_visibility_event, event);
++          if (changed)
++            cm_room_history_visibility_changed (self->room);
++        }
+       else if (type == CM_M_ROOM_JOIN_RULES)
+         g_set_object (&self->join_rules_event, event);
+       else if (type == CM_M_ROOM_NAME)
+diff --git a/tests/room.c b/tests/room.c
+index 57a612b..7c2d83f 100644
+--- a/tests/room.c
++++ b/tests/room.c
+@@ -617,6 +617,81 @@ test_room_members (void)
+ }
+ 
+ 
++static void
++set_history_visibility (CmRoom     *room,
++                        const char *visibility)
++{
++  g_autoptr(JsonObject) root = json_object_new ();
++  JsonObject *event = json_object_new ();
++  JsonObject *content = json_object_new ();
++  JsonArray *events = json_array_new ();
++
++  json_object_set_string_member (content, "history_visibility", visibility);
++  json_object_set_string_member (event, "type", "m.room.history_visibility");
++  json_object_set_string_member (event, "event_id", "$visibility");
++  json_object_set_string_member (event, "sender", "@admin:b.c");
++  json_object_set_string_member (event, "state_key", "");
++  json_object_set_object_member (event, "content", content);
++  json_array_add_object_element (events, event);
++  json_object_set_array_member (root, "events", events);
++
++  cm_room_event_list_parse_events (room->room_event, root, NULL, FALSE);
++}
++
++
++/* Users who are invited get the keys if they may read the messages */
++static void
++test_room_invited (void)
++{
++  g_autoptr(GRefString) admin = g_ref_string_new_intern ("@admin:b.c");
++  g_autoptr(GRefString) eve = g_ref_string_new_intern ("@eve:b.c");
++  TestServer ts = { 0 };
++  CmRoom *room;
++
++  test_server_start (&ts);
++  room = create_room_with_client (&ts);
++
++  add_member_event (room, "@admin:b.c", "@admin:b.c", "join");
++  add_member_event (room, "@admin:b.c", "@eve:b.c", "invite");
++  g_assert_false (is_member (room, "@eve:b.c"));
++
++  /* The name isn't replaced by the address */
++  cm_room_set_generated_name (room, "Eve");
++  cm_room_set_fallback_name (room, "@eve:b.c");
++  g_assert_cmpstr (room->generated_name, ==, "Eve");
++  cm_room_set_generated_name (room, "Empty room");
++  cm_room_set_fallback_name (room, "@eve:b.c");
++  g_assert_cmpstr (room->generated_name, ==, "@eve:b.c");
++
++  /* Not known who may read them */
++  g_assert_true (room_is_recipient (room, admin));
++  g_assert_false (room_is_recipient (room, eve));
++
++  set_history_visibility (room, "joined");
++  g_assert_false (room_is_recipient (room, eve));
++
++  set_history_visibility (room, "shared");
++  g_assert_true (room_is_recipient (room, eve));
++  set_history_visibility (room, "invited");
++  g_assert_true (room_is_recipient (room, eve));
++  {
++    g_autoptr(GPtrArray) users = room_get_recipients (room);
++
++    g_assert_cmpuint (users->len, ==, 2);
++  }
++
++  /* The invitation was declined: the next message needs a new key */
++  room->keys_claimed = TRUE;
++  add_member_event (room, "@eve:b.c", "@eve:b.c", "leave");
++  g_assert_false (room_is_recipient (room, eve));
++  g_assert_false (room->keys_claimed);
++
++  /* The state events keep the room, so it can't be waited for */
++  g_object_unref (room);
++  test_server_stop (&ts);
++}
++
++
+ int
+ main (int   argc,
+       char *argv[])
+@@ -635,6 +710,7 @@ main (int   argc,
+ 
+   g_test_add_func ("/room/send/text", test_room_send_text);
+   g_test_add_func ("/room/members", test_room_members);
++  g_test_add_func ("/room/invited", test_room_invited);
+ 
+   return g_test_run ();
+ }
+-- 
+2.55.0
+

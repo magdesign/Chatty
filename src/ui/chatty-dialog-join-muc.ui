@@ -155,6 +155,7 @@
                                 <property name="focusable">1</property>
                                 <property name="activates-default">1</property>
                                 <property name="input_purpose">email</property>
+                                <property name="width-chars">26</property>
                                 <signal name="changed" handler="chat_name_changed_cb" after="yes" swapped="yes"/>
                                 <layout>
                                   <property name="column">1</property>

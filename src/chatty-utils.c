@@ -43,7 +43,8 @@
                                                                         \
     if (_match - _start >= strlen (_type) &&                            \
         g_ascii_strncasecmp (_uri, _type _suffix, len) == 0 &&          \
-        (isalnum (_uri[len]) || _uri[len] == '/'))                      \
+        (isalnum ((guchar)_uri[len]) || _uri[len] == '/' ||             \
+         (guchar)_uri[len] >= 0x80))                                    \
       *_out = _match - strlen (_type);                                  \
   } while (0)
 
@@ -67,7 +68,7 @@ chatty_utils_find_url (const char  *buffer,
     start = match + 1;
 
     if (url && url > buffer &&
-        !isspace (url[-1]) && !ispunct (url[-1]))
+        !isspace ((guchar)url[-1]) && !ispunct ((guchar)url[-1]))
       url = NULL;
 
     if (url)
@@ -81,9 +82,11 @@ chatty_utils_find_url (const char  *buffer,
     if (url_end == strlen (url))
       *end = url + url_end;
     else {
+      /* The end of the text. What follows must not be read. */
+      const char *limit = url + strlen (url);
       const char *ptr = url + url_end + 1;
 
-      while (ptr[-1] == '(') {
+      while (ptr <= limit && ptr[-1] == '(') {
         size_t count = 0;
         size_t other_count = 0;
 
@@ -95,7 +98,8 @@ chatty_utils_find_url (const char  *buffer,
           break;
       }
 
-      while (!isspace(ptr[-1]) && !isspace(ptr[0]) &&
+      while (ptr <= limit &&
+             !isspace ((guchar)ptr[-1]) && !isspace ((guchar)ptr[0]) &&
              ptr[-1] != '(' && ptr[-1] != ')') {
         size_t count = 0;
 
@@ -337,6 +341,14 @@ chatty_utils_vcard_get_contact_title (GFile* vcard)
  if (contact_title)
    g_strstrip (contact_title);
 
+ /* The file is made by somebody else, and it's shown to the user */
+ if (contact_title && !g_utf8_validate (contact_title, -1, NULL)) {
+   char *valid = g_utf8_make_valid (contact_title, -1);
+
+   g_free (contact_title);
+   contact_title = valid;
+ }
+
  return contact_title;
 }
 
@@ -375,6 +387,13 @@ chatty_utils_vcal_get_event_title (GFile* vcal)
 
        break;
      }
+  }
+
+  if (event_title && !g_utf8_validate (event_title, -1, NULL)) {
+    char *valid = g_utf8_make_valid (event_title, -1);
+
+    g_free (event_title);
+    event_title = valid;
   }
 
   return event_title;
@@ -447,6 +466,10 @@ chatty_utils_check_phonenumber (const char *phone_number,
     return NULL;
 
   raw = g_uri_unescape_string (phone_number, NULL);
+
+  /* Not escaped, like the name of a sender with a '%' in it */
+  if (!raw)
+    raw = g_strdup (phone_number);
 
   if (g_str_has_prefix (raw, "sms:"))
     stripped = raw + strlen ("sms:");
@@ -609,6 +632,108 @@ chatty_utils_groupname_is_valid (const char     *name,
   }
 
   return valid;
+}
+
+/* Take the server of a room from the query of a link */
+static char *
+matrix_link_get_via (const char *query)
+{
+  g_auto(GStrv) params = g_strsplit (query, "&", -1);
+
+  for (guint i = 0; params[i]; i++)
+    if (g_str_has_prefix (params[i], "via="))
+      return g_uri_unescape_string (params[i] + strlen ("via="), NULL);
+
+  return NULL;
+}
+
+/**
+ * chatty_utils_parse_matrix_id:
+ * @text: What the user entered
+ * @via: (out) (optional) (nullable): A server that knows the room, if
+ *   @text is a link that has one
+ *
+ * Get the ID of a Matrix user (@name:server), or the alias or ID of
+ * a room (#name:server, !id:server) from @text, which may also be a
+ * link to them (https://matrix.to/#/… or matrix:…).
+ *
+ * Returns: (transfer full) (nullable): The ID, or %NULL if @text
+ * isn't a valid one
+ */
+char *
+chatty_utils_parse_matrix_id (const char  *text,
+                              char       **via)
+{
+  g_autofree char *stripped = NULL;
+  g_autofree char *id = NULL;
+  g_autofree char *server = NULL;
+  char *rest, *query, *colon;
+  const char *sigil = "";
+
+  if (via)
+    *via = NULL;
+
+  if (!text)
+    return NULL;
+
+  stripped = g_strstrip (g_strdup (text));
+
+  if (g_str_has_prefix (stripped, "https://matrix.to/#/")) {
+    rest = stripped + strlen ("https://matrix.to/#/");
+  } else if (g_str_has_prefix (stripped, "matrix:u/")) {
+    rest = stripped + strlen ("matrix:u/");
+    sigil = "@";
+  } else if (g_str_has_prefix (stripped, "matrix:r/")) {
+    rest = stripped + strlen ("matrix:r/");
+    sigil = "#";
+  } else if (g_str_has_prefix (stripped, "matrix:roomid/")) {
+    rest = stripped + strlen ("matrix:roomid/");
+    sigil = "!";
+  } else {
+    rest = NULL;
+    id = g_strdup (stripped);
+  }
+
+  if (rest) {
+    g_autofree char *unescaped = NULL;
+    char *event;
+
+    query = strchr (rest, '?');
+    if (query) {
+      *query = '\0';
+      server = matrix_link_get_via (query + 1);
+    }
+
+    /* Links to a message have it after the room */
+    event = *sigil ? strstr (rest, "/e/") : strchr (rest, '/');
+    if (event)
+      *event = '\0';
+
+    unescaped = g_uri_unescape_string (rest, NULL);
+    if (!unescaped)
+      return NULL;
+
+    id = g_strconcat (sigil, unescaped, NULL);
+  }
+
+  if (!strchr ("@#!", *id) || strlen (id) < 4 || strlen (id) > 255 ||
+      !g_utf8_validate (id, -1, NULL))
+    return NULL;
+
+  for (const char *c = id; *c; c = g_utf8_next_char (c))
+    if (g_unichar_isspace (g_utf8_get_char (c)) || g_unichar_iscntrl (g_utf8_get_char (c)))
+      return NULL;
+
+  /* The IDs of new rooms are without server */
+  colon = strchr (id, ':');
+  if (*id != '!' || colon)
+    if (!colon || colon == id + 1 || !colon[1])
+      return NULL;
+
+  if (via && server && *server)
+    *via = g_steal_pointer (&server);
+
+  return g_steal_pointer (&id);
 }
 
 char *

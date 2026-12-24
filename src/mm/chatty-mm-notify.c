@@ -26,7 +26,7 @@ chatty_mm_notify_message (const char          *title,
   g_notification_set_title (notification, title);
   g_notification_set_body (notification, body);
 
-  if (!id & !*id)
+  if (!id || !*id)
     g_application_send_notification (app, MM_DEFAULT, notification);
   else
     g_application_send_notification (app, id, notification);
@@ -44,7 +44,7 @@ chatty_mm_notify_withdraw_notification (const char *id)
   if (!app)
     return;
 
-  if (!id & !*id)
+  if (!id || !*id)
     g_application_withdraw_notification (app, MM_DEFAULT);
   else
     g_application_withdraw_notification (app, id);

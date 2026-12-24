@@ -307,7 +307,9 @@ static void
 window_show_new_chat_dialog (ChattyWindow *self,
                              gboolean      can_multi_select)
 {
-  g_assert (self->new_chat_dialog == NULL);
+  /* The shortcut works while the dialog is open too */
+  if (self->new_chat_dialog)
+    return;
 
   self->new_chat_dialog = chatty_new_chat_dialog_new ();
   g_signal_connect_object (self->new_chat_dialog,
@@ -855,7 +857,8 @@ chatty_window_set_uri (ChattyWindow *self,
   if (!chatty_manager_set_uri (self->manager, uri, name))
     return;
 
-  adw_dialog_close (ADW_DIALOG (self->new_chat_dialog));
+  if (self->new_chat_dialog)
+    adw_dialog_close (ADW_DIALOG (self->new_chat_dialog));
 }
 
 ChattyChat *

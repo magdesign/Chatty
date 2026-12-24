@@ -32,6 +32,7 @@ void            chatty_manager_disable_auto_login    (ChattyManager *self,
 gboolean        chatty_manager_get_disable_auto_login (ChattyManager *self);
 
 ChattyProtocol  chatty_manager_get_active_protocols   (ChattyManager   *self);
+gboolean        chatty_manager_has_matrix_connected   (ChattyManager   *self);
 ChattyEds      *chatty_manager_get_eds                (ChattyManager   *self);
 void            chatty_manager_delete_account_async   (ChattyManager      *self,
                                                        ChattyAccount      *account,

@@ -247,6 +247,10 @@ chatty_mmsd_process_delivery_status (const char *delivery_status)
       continue;
 
     number = g_strsplit (numbers[i], "=", 0);
+    /* Nothing to read a status from, like after a comma at the end */
+    if (g_strv_length (number) < 2)
+      continue;
+
     if ((g_strcmp0 (number[1], "none") != 0) && (g_strcmp0 (number[1], "retrieved") != 0)) {
       g_autofree char *title = NULL;
       g_warning ("There was an error delivering message. Error: %s", number[1]);
@@ -914,6 +918,7 @@ chatty_mmsd_receive_message (ChattyMmsd *self,
   GVariantIter recipientiter;
   mms_payload *payload;
   gint64 unix_time = 0;
+  gsize contents_length = 0;
   int delivery_report = FALSE;
 
   parent = g_file_new_build_filename (g_get_user_data_dir (),
@@ -1124,7 +1129,11 @@ chatty_mmsd_receive_message (ChattyMmsd *self,
         return NULL;
       }
 
-      tag = g_strconcat (date, payload->sender, uid, NULL);
+      contents_length = length;
+      tag = g_strconcat (date ?: "", payload->sender ?: "", uid, NULL);
+      /* The sender is chosen by whoever sent the MMS, it must not lead
+       * out of the directory */
+      g_strdelimit (tag, G_DIR_SEPARATOR_S, '_');
       /* Save MMS in $XDG_DATA_HOME/chatty/mms/ */
       savepath = g_file_new_build_filename (g_get_user_data_dir (),
                                             "chatty", "mms", tag, NULL);
@@ -1199,7 +1208,22 @@ chatty_mmsd_receive_message (ChattyMmsd *self,
     g_strdelimit (filename, "<>", ' ');
     g_strstrip (filename);
     chatty_utils_sanitize_filename (filename);
-    filename = g_path_get_basename (filename);
+    {
+      char *basename = g_path_get_basename (filename);
+
+      g_free (filename);
+      filename = basename;
+    }
+    if (!*filename || g_str_equal (filename, ".") || g_str_equal (filename, "..") ||
+        g_str_equal (filename, G_DIR_SEPARATOR_S)) {
+      g_free (filename);
+      filename = g_strdup ("attachment");
+    }
+    /* Don't trust the place of the attachment in the payload */
+    if (data > contents_length || size > contents_length - data) {
+      g_warning ("Attachment %s is outside of the MMS payload, skipping", filename);
+      continue;
+    }
     new = g_file_get_child (savepath, filename);
     out = g_file_create (new, G_FILE_CREATE_PRIVATE, NULL, &error);
     if (error) {

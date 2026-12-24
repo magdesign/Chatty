@@ -25,4 +25,5 @@ diff_files =
   libcmatrix/0019-enc-Check-incoming-keys-and-messages-and-save-sessio.patch,
   libcmatrix/0020-room-Only-give-keys-to-the-members-of-the-room.patch,
   libcmatrix/0021-Add-the-key-backup-and-fallback-keys.patch,
-  libcmatrix/0022-Read-messages-of-bridges-and-collect-reactions.patch
+  libcmatrix/0022-Read-messages-of-bridges-and-collect-reactions.patch,
+  libcmatrix/0023-Start-direct-chats-join-rooms-by-alias-and-give-keys.patch

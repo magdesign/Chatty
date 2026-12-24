@@ -34,6 +34,9 @@ public class Account : Object {
     private bool managed = false;
     private bool applying = false;
 
+    /* Set while we wait for the password, which takes as long as the keyring is locked */
+    private Cancellable? password_lookup = null;
+
     /** The bare JID of the account */
     public string jid { owned get { return dino.bare_jid.to_string(); } }
 
@@ -125,6 +128,7 @@ public class Account : Object {
             dino.enabled = enable;
             notify_property("enabled");
         }
+        if (!enable) stop_password_lookup();
         apply_enabled.begin();
     }
 
@@ -136,6 +140,7 @@ public class Account : Object {
         yield client.secrets.store(jid, password);
         dino.password = password;
         notify_property("password");
+        stop_password_lookup();
 
         /* The stream modules got the old password when they were created */
         if (managed) {
@@ -143,6 +148,10 @@ public class Account : Object {
             managed = false;
         }
         yield apply_enabled();
+    }
+
+    private void stop_password_lookup() {
+        if (password_lookup != null) password_lookup.cancel();
     }
 
     /*
@@ -161,11 +170,22 @@ public class Account : Object {
             }
 
             if (dino.password == null) {
+                string? found = null;
+                password_lookup = new Cancellable();
                 try {
-                    dino.password = yield client.secrets.lookup(jid);
+                    found = yield client.secrets.lookup(jid, password_lookup);
+                    if (found == null) warning("There's no password of %s in the keyring", jid);
+                } catch (IOError.CANCELLED e) {
+                    /* The account was disabled or got a new password */
+                    continue;
                 } catch (Error e) {
                     warning("Failed to get the password of %s: %s", jid, e.message);
+                } finally {
+                    password_lookup = null;
                 }
+
+                /* Don't replace one that was set in the meantime */
+                if (dino.password == null) dino.password = found;
                 notify_property("password");
             }
 
@@ -193,6 +213,7 @@ public class Account : Object {
             dino.enabled = false;
             notify_property("enabled");
         }
+        stop_password_lookup();
 
         while (true) {
             yield apply_enabled();

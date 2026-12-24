@@ -72,4 +72,12 @@ gboolean          chatty_ma_account_delete_3pid_finish (ChattyMaAccount *self,
                                                         GAsyncResult    *result,
                                                         GError         **error);
 
+void             chatty_ma_account_join_room_async    (ChattyMaAccount     *self,
+                                                       const char          *address,
+                                                       GAsyncReadyCallback  callback,
+                                                       gpointer             user_data);
+ChattyChat      *chatty_ma_account_join_room_finish   (ChattyMaAccount     *self,
+                                                       GAsyncResult        *result,
+                                                       GError             **error);
+
 G_END_DECLS

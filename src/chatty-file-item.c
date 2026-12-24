@@ -482,7 +482,7 @@ save_dialog_finished (GObject         *dialog,
                       GAsyncResult    *response,
                       gpointer        user_data)
 {
-  ChattyFileItem *self = CHATTY_FILE_ITEM (user_data);
+  g_autoptr(ChattyFileItem) self = CHATTY_FILE_ITEM (user_data);
   g_autoptr(GError) error = NULL;
   g_autoptr(GFile) save_filename = NULL;
   g_autoptr(GFile) original_file = NULL;
@@ -536,14 +536,17 @@ download_button_clicked (ChattyFileItem *self)
     g_autofree char *filename = NULL;
 
     contact_title = chatty_utils_vcard_get_contact_title (file_to_save);
-    filename = g_strdup_printf ("%s.vcf", contact_title);
+    filename = g_strdup_printf ("%s.vcf", contact_title ?: "contact");
+    /* The name is from the file, which somebody else made */
+    g_strdelimit (filename, G_DIR_SEPARATOR_S, '_');
     gtk_file_dialog_set_initial_name (dialog,  filename);
   } else if (g_strcmp0 (chatty_file_get_mime_type (self->file), "calendar") == 0) {
     g_autofree char *event_title = NULL;
     g_autofree char *filename = NULL;
 
     event_title = chatty_utils_vcal_get_event_title (file_to_save);
-    filename = g_strdup_printf ("%s.ics", event_title);
+    filename = g_strdup_printf ("%s.ics", event_title ?: "event");
+    g_strdelimit (filename, G_DIR_SEPARATOR_S, '_');
     gtk_file_dialog_set_initial_name (dialog,  filename);
   } else {
     GFileInfo *file_info;
@@ -560,7 +563,8 @@ download_button_clicked (ChattyFileItem *self)
   gtk_file_dialog_set_modal (dialog, TRUE);
   gtk_file_dialog_set_title (dialog, "Save File as....");
 
-  gtk_file_dialog_save (dialog, window, NULL, save_dialog_finished, self);
+  /* The item can be gone before the user chose where to save */
+  gtk_file_dialog_save (dialog, window, NULL, save_dialog_finished, g_object_ref (self));
 }
 
 static void
@@ -580,7 +584,7 @@ file_item_button_clicked_cb (GObject         *file_launcher,
                              GAsyncResult    *response,
                              gpointer         user_data)
 {
-  ChattyFileItem *self = CHATTY_FILE_ITEM (user_data);
+  g_autoptr(ChattyFileItem) self = CHATTY_FILE_ITEM (user_data);
   g_autoptr(GError) error = NULL;
 
   g_assert (CHATTY_IS_FILE_ITEM (self));
@@ -597,7 +601,6 @@ static void
 file_item_button_clicked (ChattyFileItem *self)
 {
   g_autoptr(GFile) file = NULL;
-  GList *file_list;
   const char *path;
   GtkFileLauncher *file_launcher = NULL;
   GtkWindow *window;
@@ -605,12 +608,8 @@ file_item_button_clicked (ChattyFileItem *self)
   g_assert (CHATTY_IS_FILE_ITEM (self));
   g_assert (self->file);
 
-  file_list = chatty_message_get_files (self->message);
-
-  if (!file_list || !file_list->data)
-    return;
-
-  path = chatty_file_get_path (file_list->data);
+  /* The file of this item, a message can have more than one */
+  path = chatty_file_get_path (self->file);
   if (!path)
     return;
 
@@ -621,7 +620,9 @@ file_item_button_clicked (ChattyFileItem *self)
 
   window = gtk_application_get_active_window (GTK_APPLICATION (g_application_get_default ()));
   file_launcher = gtk_file_launcher_new (file);
-  gtk_file_launcher_launch (file_launcher, window, NULL, file_item_button_clicked_cb, self);
+  /* The item can be gone before the user chose what to open it with */
+  gtk_file_launcher_launch (file_launcher, window, NULL, file_item_button_clicked_cb,
+                            g_object_ref (self));
 }
 
 static void
